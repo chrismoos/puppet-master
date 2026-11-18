@@ -217,6 +217,11 @@ struct RelayState {
     replay: Vec<u8>,
     upstream: Option<mpsc::Sender<Bytes>>,
     stream_epoch: u64,
+    /// A viewer's resize that arrived before the worker opened the terminal
+    /// stream, as (generation, cols, rows). It is sent once the stream's
+    /// snapshot is in the mirror, so a snapshot taken at an earlier attach
+    /// size cannot leave the PTY there.
+    held_size: Option<(u64, u16, u16)>,
 }
 
 impl RelayState {
@@ -1003,6 +1008,7 @@ impl WorkerLink {
             relay.replay_started = false;
             relay.snapshot_required = false;
             relay.replay_stream_waiters.clear();
+            self.release_held_size(&session, &mut relay);
             let waiters = std::mem::take(&mut relay.replay_complete_waiters);
             drop(relay);
             for tx in waiters {
@@ -1179,11 +1185,57 @@ impl WorkerLink {
             WorkerTransport::Local(mux) => mux
                 .resize(terminal_id, cols, rows)
                 .map_err(|_| WorkerError::Closed),
-            WorkerTransport::Remote(_) => self.send_terminal_frame(
-                terminal_id,
-                generation,
-                pm_protocol::terminal_frame::encode_resize(generation, cols, rows),
-            ),
+            WorkerTransport::Remote(_) => {
+                if self.hold_size_until_stream(terminal_id, generation, cols, rows) {
+                    return Ok(());
+                }
+                self.send_terminal_frame(
+                    terminal_id,
+                    generation,
+                    pm_protocol::terminal_frame::encode_resize(generation, cols, rows),
+                )
+            }
+        }
+    }
+
+    /// Holds a resize for a terminal whose stream the worker has not opened
+    /// yet. Returns false when the stream is open and the resize can go now.
+    fn hold_size_until_stream(
+        &self,
+        terminal_id: u64,
+        generation: u64,
+        cols: u16,
+        rows: u16,
+    ) -> bool {
+        let session = self.session(terminal_id);
+        let mut relay = session.relay.lock().unwrap();
+        if relay.upstream.is_some() && relay.generation >= generation {
+            return false;
+        }
+        relay.held_size = Some((generation, cols, rows));
+        true
+    }
+
+    /// Sends a held resize once the stream's snapshot is in the mirror, and
+    /// gives the mirror and its viewers the size the PTY is moving to.
+    fn release_held_size(&self, session: &RelaySession, relay: &mut RelayState) {
+        let Some((generation, cols, rows)) = relay.held_size.take() else {
+            return;
+        };
+        if generation != relay.generation {
+            return;
+        }
+        let Some(upstream) = relay.upstream.as_ref() else {
+            return;
+        };
+        let frame = pm_protocol::terminal_frame::encode_resize(generation, cols, rows);
+        if upstream.try_send(frame).is_err() {
+            return;
+        }
+        let mut retained = session.retained.lock().unwrap();
+        if retained.size() != (cols, rows) {
+            retained.resize(cols, rows);
+            let _ = session.size_tx.send((cols, rows));
         }
     }
 
@@ -2366,6 +2418,74 @@ mod tests {
         };
         let restored = crate::term_model::TerminalModel::restore(&replay).unwrap();
         assert!(restored.visible_text().join("").contains("sized"));
+    }
+
+    const LEGACY_SNAPSHOT_FLAGS: u8 = pm_protocol::terminal_frame::FLAG_REPLAY
+        | pm_protocol::terminal_frame::FLAG_REPLAY_START
+        | pm_protocol::terminal_frame::FLAG_REPLAY_END
+        | pm_protocol::terminal_frame::FLAG_REPLAY_SNAPSHOT;
+
+    #[test]
+    fn a_resize_before_the_stream_opens_reaches_the_worker_after_its_snapshot() {
+        let link = link();
+        let StreamingViewerAttach::First { .. } = link.streaming_viewer_attach(7, None) else {
+            panic!("first viewer starts the stream");
+        };
+        link.terminal_resize(7, 1, 136, 42).unwrap();
+        link.mirror_terminal_resize(7, 136, 42);
+        assert_eq!(
+            link.relay_size(7),
+            (136, 42),
+            "an attach sent now asks the worker for the viewer's size"
+        );
+
+        let (upstream, mut input) = mpsc::channel(4);
+        link.connect_terminal_stream(7, 1, upstream);
+        assert!(
+            input.try_recv().is_err(),
+            "nothing is sent ahead of the snapshot"
+        );
+        link.feed_terminal_output(7, 1, LEGACY_SNAPSHOT_FLAGS, Bytes::from_static(b"ready"));
+
+        assert_eq!(
+            input.try_recv().unwrap(),
+            pm_protocol::terminal_frame::encode_resize(1, 136, 42)
+        );
+        assert_eq!(link.relay_size(7), (136, 42));
+    }
+
+    #[test]
+    fn only_the_latest_held_resize_is_sent() {
+        let link = link();
+        let StreamingViewerAttach::First { .. } = link.streaming_viewer_attach(7, None) else {
+            panic!("first viewer starts the stream");
+        };
+        link.terminal_resize(7, 1, 100, 30).unwrap();
+        link.terminal_resize(7, 1, 136, 42).unwrap();
+        let (upstream, mut input) = mpsc::channel(4);
+        link.connect_terminal_stream(7, 1, upstream);
+        link.feed_terminal_output(7, 1, LEGACY_SNAPSHOT_FLAGS, Bytes::from_static(b"ready"));
+        assert_eq!(
+            input.try_recv().unwrap(),
+            pm_protocol::terminal_frame::encode_resize(1, 136, 42)
+        );
+        assert!(input.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_resize_on_an_open_stream_is_sent_at_once() {
+        let link = link();
+        let StreamingViewerAttach::First { .. } = link.streaming_viewer_attach(7, None) else {
+            panic!("first viewer starts the stream");
+        };
+        let (upstream, mut input) = mpsc::channel(4);
+        link.connect_terminal_stream(7, 1, upstream);
+        link.feed_terminal_output(7, 1, LEGACY_SNAPSHOT_FLAGS, Bytes::from_static(b"ready"));
+        link.terminal_resize(7, 1, 90, 20).unwrap();
+        assert_eq!(
+            input.try_recv().unwrap(),
+            pm_protocol::terminal_frame::encode_resize(1, 90, 20)
+        );
     }
 
     #[test]

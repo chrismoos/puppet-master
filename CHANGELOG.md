@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Daemon] A terminal on a remote worker takes the size of the browser that opens it, where it could keep its spawn size when the browser resized it before the worker's terminal stream connected, garbling shell line editing.
+
 - [Web] The session pane header is one row of tabs: the agent tab shows the session state and its × stops the session, each shell closes from its own ×, "+" opens a shell, and hovering the (i) button shows the session's project, worker and running time.
 
 - [Web] A session's shares sit in the tab bar as its newest share, with a menu listing every share's status and its copy link and stop sharing buttons.
