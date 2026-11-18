@@ -12,7 +12,7 @@ async function openSession(page: Page): Promise<void> {
 async function createShell(page: Page): Promise<void> {
   const tabs = page.locator(".terminal-tab");
   const before = await tabs.count();
-  await page.getByRole("button", { name: "+ Shell", exact: true }).click();
+  await page.getByRole("button", { name: "New shell", exact: true }).click();
   await expect(tabs).toHaveCount(before + 1);
   await expect(tabs.last()).toHaveClass(/active/);
   await expectTerminalRevealed(page, "t:");
@@ -41,7 +41,7 @@ test.describe.serial("clean shell exit", () => {
     await expect(page.locator(".terminal-tab")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "agent", exact: true })).toHaveClass(/active/);
     await expect(page.locator(".sb-session")).toHaveCount(sessionRows);
-    await expect(page.locator(".pane-title")).toBeVisible();
+    await expect(page.locator(".agent-tab")).toBeVisible();
   });
 
   test("a shell shared with a workspace collapses its pane and leaves no stale selector", async ({ page }) => {

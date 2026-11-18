@@ -7,7 +7,7 @@ import {
   type Session,
   type SessionForward,
 } from "../gen/pm/v1/pm_pb";
-import { forwardForUrl, forwardsForSession, forwardsNewestFirst, visibleForwards } from "./forwards";
+import { forwardForUrl, forwardsForSession, forwardsNewestFirst } from "./forwards";
 
 function session(id: bigint, overrides: Partial<Omit<Session, "$typeName" | "$unknown">> = {}) {
   return create(SessionSchema, { id, goal: `session ${id} goal`, ...overrides });
@@ -187,23 +187,6 @@ describe("forwardsNewestFirst", () => {
     );
 
     expect(forwardsNewestFirst(groups).map((o) => o.forward.label)).toEqual(["second", "first"]);
-  });
-});
-
-describe("visibleForwards", () => {
-  const list = ["a", "b", "c", "d", "e", "f"];
-
-  it("shows the first few and counts the rest while collapsed", () => {
-    expect(visibleForwards(list, false, 4)).toEqual({ shown: ["a", "b", "c", "d"], hidden: 2 });
-  });
-
-  it("shows everything once expanded", () => {
-    expect(visibleForwards(list, true, 4)).toEqual({ shown: list, hidden: 0 });
-  });
-
-  it("does not hide a single entry behind a control that would take its place", () => {
-    expect(visibleForwards(list.slice(0, 5), false, 4)).toEqual({ shown: list.slice(0, 5), hidden: 0 });
-    expect(visibleForwards(list.slice(0, 4), false, 4)).toEqual({ shown: list.slice(0, 4), hidden: 0 });
   });
 });
 

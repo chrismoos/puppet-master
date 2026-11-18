@@ -109,7 +109,7 @@ interface StreamWindow extends Window { __streamSamples: StreamSample[]; __stopS
 test("a fragmented PTY stream paints completed prompts throughout continuous output", async ({ page, isolatedDaemon }, testInfo) => {
   await logIn(page);
   await page.locator(".sb-session").filter({ has: page.locator(".sb-session-title", { hasText: /^browser-e2e$/ }) }).click();
-  await page.locator(".terminal-tabs button", { hasText: "+ Shell" }).click();
+  await page.getByRole("button", { name: "New shell" }).click();
   await expectTerminalRevealed(page, "t:");
   const program = `import sys, time
 sys.stdout.write("\\x1b[?25l\\x1b[3J\\x1b[2J\\x1b[H\\x1b[?2026h")

@@ -601,11 +601,8 @@ a.btn:hover,
 .shell.is-focus-mode .sidebar-shell,
 .shell.is-focus-mode .sidebar-resizer,
 .shell.is-focus-mode .workspace-tabs,
-.shell.is-focus-mode .pane-head,
 .shell.is-focus-mode .terminal-tabs,
-.shell.is-focus-mode .forwards-bar,
 .shell.is-focus-mode .terminal-debug-bar,
-.shell.is-focus-mode .context-panel,
 .shell.is-focus-mode .workspace-pane-head,
 .shell.is-focus-mode .board-head,
 .shell.is-focus-mode .manage-head,
@@ -858,22 +855,16 @@ textarea {
 .account-menu-identity::first-letter,
 .pane-empty-title::first-letter,
 .pane-empty-title + .muted-line::first-letter,
-.ctx-empty::first-letter,
 .sb-notify-label::first-letter,
 .topbar-link::first-letter,
 .conn::first-letter,
 .field-label::first-letter,
-.agent-tag::first-letter,
 .worker-chip-state::first-letter,
-.forward-kind::first-letter,
-.forward-dead::first-letter,
 .modal-title::first-letter,
 .session-info-eyebrow::first-letter,
 .session-info-scroll h3::first-letter,
 .page-title::first-letter,
 .form-title::first-letter,
-.timeline-toggle::first-letter,
-.timeline-kind::first-letter,
 .popover-group-label::first-letter,
 .pm-tag::first-letter,
 .board-section-head::first-letter,
@@ -1016,17 +1007,6 @@ textarea {
   background: var(--slate);
 }
 
-.agent-tag {
-  font-size: 10px;
-  text-transform: var(--label-transform);
-  letter-spacing: calc(0.08em * var(--label-tracking));
-  color: var(--muted);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-chip);
-  padding: 1px 6px;
-  white-space: nowrap;
-}
-
 .worker-chip {
   flex: none;
   display: inline-flex;
@@ -1071,56 +1051,6 @@ textarea {
 }
 
 /* ---- published forwards ---- */
-
-.forwards-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  font-size: 12px;
-}
-
-.forward-entry {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-box);
-  padding: 2px 6px;
-}
-
-.forward-kind {
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  padding: 0 4px;
-  text-transform: var(--label-transform);
-  letter-spacing: calc(0.06em * var(--label-tracking));
-  font-size: 9px;
-}
-
-.forward-label {
-  color: var(--muted);
-}
-
-.forward-dead {
-  color: var(--red);
-  text-transform: var(--label-transform);
-  letter-spacing: calc(0.06em * var(--label-tracking));
-  font-size: 9px;
-}
-
-.forwards-more {
-  padding: 0 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.forward-close {
-  padding: 0 6px;
-  line-height: 1.4;
-}
 
 /* ---- shared tree atoms ---- */
 
@@ -1199,12 +1129,6 @@ textarea {
 }
 .field-error { color:var(--red); }
 
-.session-elapsed {
-  color: var(--slate);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* ---- terminal pane ---- */
 
 .term-wrap {
@@ -1216,35 +1140,392 @@ textarea {
   padding: 0;
 }
 
+/* One row of plain tabs, with the active one underlined. The tab strip
+   replaced the pane header, so the agent tab carries the state dot and the
+   kill control sits at the far end. */
 .terminal-tabs {
   display: flex;
-  gap: 0.35rem;
-  align-items: center;
+  align-items: stretch;
+  gap: 0;
+  height: 32px;
+  flex: none;
   overflow-x: auto;
-  padding: 0.4rem 0.5rem;
+  overflow-y: hidden;
+  padding: 0 6px;
   background: var(--panel);
-  border-bottom: 1px solid var(--line-strong);
-}
-
-/* The bar is read at a glance while switching, so it carries a little more
-   height and type than the buttons elsewhere. Every control in it is sized
-   together, or the tabs and the trailing toggles sit at different heights. */
-.terminal-tabs .btn {
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
-  padding-block: 5px;
+  container: terminal-tabs / inline-size;
 }
 
-.terminal-tabs .active {
-  border-color: var(--amber);
-  color: var(--amber);
-}
-
-.terminal-tabs .terminal-tab {
+.terminal-tabs .pane-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
   max-width: 28ch;
+  padding: 0 12px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.terminal-tabs .pane-tab:hover {
+  color: var(--text);
+}
+
+.terminal-tabs .pane-tab.active {
+  color: var(--bright);
+  border-bottom-color: var(--amber);
+}
+
+.terminal-tabs .agent-tab .state-dot {
+  flex: none;
+}
+
+.terminal-tabs .shell-tab,
+.terminal-tabs .agent-tab {
+  padding-right: 6px;
+}
+
+.agent-tab .pane-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pane-tab-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-transform: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pane-tab-close,
+.terminal-tabs-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.pane-tab-close {
+  width: 16px;
+  height: 16px;
+}
+
+.terminal-tabs-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+}
+
+.pane-tab-close svg,
+.terminal-tabs-icon svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pane-tab-close svg {
+  width: 10px;
+  height: 10px;
+}
+
+.pane-tab-close:hover:not(:disabled) {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+  border-color: color-mix(in srgb, var(--red) 30%, transparent);
+}
+
+.terminal-tabs-icon:hover:not(:disabled) {
+  color: var(--bright);
+  background: var(--panel-2);
+}
+
+.pane-tab-close:disabled,
+.terminal-tabs-icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.session-info-card {
+  position: fixed;
+  z-index: 40;
+  width: min(340px, calc(100vw - 32px));
+  padding: 10px 12px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+}
+
+.session-info-title {
+  margin-bottom: 8px;
+  color: var(--bright);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.session-info-rows {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.session-info-row {
+  display: grid;
+  grid-template-columns: 7ch 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.session-info-row dt {
+  color: var(--dim);
+}
+
+.session-info-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text);
+}
+
+.terminal-tabs-resume {
+  align-self: center;
+  flex: none;
+  padding: 2px 9px;
+  border: 1px solid var(--amber);
+  border-radius: var(--radius-btn);
+  background: color-mix(in srgb, var(--amber) 8%, transparent);
+  color: var(--amber);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.terminal-tabs > .popover,
+.terminal-tabs > .btn {
+  align-self: center;
+}
+
+.session-shares-divider {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+/* The newest share's name gives way first, so a long label never pushes the
+   tabs or the controls after it out of the bar. */
+.session-shares {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 9ch;
+  max-width: 34ch;
+  padding: 0 6px 0 8px;
+}
+
+/* A wide pane has room to spare, so the newest share shows more of its name. */
+@container terminal-tabs (min-width: 1000px) {
+  .session-shares {
+    max-width: 50ch;
+  }
+}
+
+@container terminal-tabs (min-width: 1400px) {
+  .session-shares {
+    max-width: 72ch;
+  }
+}
+
+.session-share-link,
+.session-shares-row-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.session-share-link:hover .session-share-name,
+.session-shares-row-link:hover .session-share-name {
+  text-decoration: underline;
+}
+
+.session-share-link.is-down,
+.session-share-link.is-unbound,
+.session-shares-row.is-down .session-shares-row-link,
+.session-shares-row-link.is-unbound {
+  color: var(--muted);
+}
+
+.session-share-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-shares svg,
+.session-shares-menu svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-shares-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-btn);
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.session-shares-more:hover,
+.session-shares-more.active {
+  color: var(--bright);
+  background: var(--panel-2);
+}
+
+.session-shares-menu {
+  position: fixed;
+  z-index: 40;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+}
+
+.session-shares-menu-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 6px 6px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.session-shares-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: var(--radius-btn);
+}
+
+.session-shares-row:hover {
+  background: var(--panel-2);
+}
+
+/* The menu is where a share's full name is read, so it wraps rather than truncating. */
+.session-shares-row-link {
+  flex: 1;
+  align-items: flex-start;
+}
+
+.session-shares-row-link .session-share-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.session-shares-row-link svg {
+  margin-top: 2px;
+}
+
+.session-shares-status {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.session-shares-status.is-down {
+  background: var(--red);
+}
+
+.session-shares-detail {
+  flex: none;
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.session-shares-row.is-down .session-shares-detail {
+  color: var(--red);
+}
+
+.session-shares-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.session-shares-action:hover {
+  color: var(--bright);
+  background: var(--line-soft);
+}
+
+.session-shares-action.is-close:hover {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
 }
 
 /* A review is named for the work rather than for a command, so it runs
@@ -1319,95 +1600,6 @@ textarea {
   min-width: 0;
   position: relative;
   isolation: isolate;
-}
-
-.context-panel {
-  flex: none;
-  width: 340px;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  padding: 0.6rem 0.7rem;
-  background: var(--panel);
-  border-left: 1px solid var(--line);
-}
-
-.terminal-context-toggle {
-  flex: none;
-}
-
-.ctx-summary {
-  margin: 0;
-  color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-}
-
-.ctx-empty {
-  margin: 0;
-  font-size: 12px;
-}
-
-.ctx-grid {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.ctx-grid-row {
-  display: grid;
-  grid-template-columns: 9ch minmax(0, 1fr);
-  gap: 0.5rem;
-  align-items: baseline;
-}
-
-.ctx-grid-row.is-activity {
-  grid-template-rows: auto auto;
-  row-gap: 0.2rem;
-}
-
-.ctx-grid-row.is-activity .ctx-grid-cell {
-  grid-column: 1 / -1;
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.ctx-grid-label {
-  color: var(--muted);
-  font-size: 11px;
-  text-transform: lowercase;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ctx-grid-cell {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.ctx-grid-code {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--amber);
-}
-
-.ctx-grid-link {
-  color: var(--blue);
-}
-
-.ctx-grid-badge {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: var(--radius-badge);
-  font-size: 11px;
-  background: var(--panel-2);
 }
 
 /* ---- context chips (glance) ---- */
@@ -1558,18 +1750,7 @@ textarea {
   background: var(--blue);
 }
 
-.ctx-grid-progress {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ctx-grid-progress .ctx-bar {
-  width: 90px;
-  height: 6px;
-}
-
-/* severity coloring for a value span or a grid badge */
+/* severity coloring for a value span */
 .ctx-good {
   color: var(--green);
 }
@@ -2869,9 +3050,8 @@ svg.sb-rail-glyph {
   min-width: 0;
   color: var(--bright);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1.38;
-  letter-spacing: -0.01em;
   overflow: hidden;
   overflow-wrap: anywhere;
   -webkit-line-clamp: 2;
@@ -3316,58 +3496,6 @@ svg.sb-rail-glyph {
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.pane-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-  flex: none;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  overflow: hidden;
-}
-
-.session-kill-button {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--muted);
-  border-color: transparent;
-}
-
-.session-kill-button svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.session-kill-button:hover:not(:disabled) {
-  color: var(--red);
-  background: color-mix(in srgb, var(--red) 8%, transparent);
-  border-color: color-mix(in srgb, var(--red) 30%, transparent);
-}
-
-.pane-title {
-  color: var(--bright);
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pane-project {
-  color: var(--muted);
-  white-space: nowrap;
 }
 
 .pane .flash-error {
@@ -3922,81 +4050,6 @@ svg.sb-rail-glyph {
   color: var(--accent-ink);
 }
 
-/* ---- activity timeline ---- */
-
-.timeline {
-  flex: none;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
-  max-height: 40%;
-  display: flex;
-  flex-direction: column;
-}
-
-.timeline-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  font: inherit;
-  font-size: 11px;
-  text-transform: var(--label-transform);
-  letter-spacing: calc(0.1em * var(--label-tracking));
-  color: var(--slate);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 7px 16px;
-}
-
-.timeline-caret {
-  color: var(--muted);
-}
-
-.timeline-count {
-  min-width: 1.5em;
-  text-align: center;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-badge);
-  font-size: 10px;
-}
-
-.timeline-body {
-  overflow-y: auto;
-  padding: 0 16px 12px;
-}
-
-.timeline-error {
-  color: var(--red);
-  margin: 4px 0;
-}
-
-.timeline-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.timeline-item {
-  padding: 4px 0;
-  border-top: 1px solid var(--line-soft);
-}
-
-.timeline-meta {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.timeline-kind {
-  flex: 0 0 74px;
-  font-size: 10px;
-  text-transform: var(--label-transform);
-  letter-spacing: calc(0.06em * var(--label-tracking));
-}
-
 .tl-checkpoint {
   color: var(--green);
 }
@@ -4011,20 +4064,6 @@ svg.sb-rail-glyph {
 
 .tl-blocked {
   color: var(--amber);
-}
-
-.timeline-time {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.timeline-text {
-  display: block;
-  width: 100%;
-  color: var(--text);
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* ---- responsiveness & motion ---- */
@@ -5235,7 +5274,6 @@ svg.sb-rail-glyph {
   background: var(--hover-tint);
 }
 
-
 .sb-supervisor-empty {
   margin: 0;
   padding: 0 12px 9px var(--sb-session-inset);
@@ -5429,7 +5467,6 @@ svg.sb-rail-glyph {
   font-size: 12.5px;
   line-height: 2.1;
 }
-
 
 .spawn-chip-wrap {
   position: relative;
@@ -6522,7 +6559,6 @@ svg.sb-rail-glyph {
   flex: 1;
 }
 
-
 /* The review is a flex child of the pane that overlays the terminal, so
    it has to be told to fill it. Left to itself it takes its content
    width and leaves the rest of the pane blank down the right. */
@@ -7495,7 +7531,6 @@ svg.sb-rail-glyph {
   font-size: 12px;
   resize: vertical;
 }
-
 
 .review-preview .markdown code {
   font-family: var(--mono);

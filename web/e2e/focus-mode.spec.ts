@@ -30,7 +30,7 @@ test("Focus mode gives the active session terminal the full content viewport", a
     has: page.locator(".sb-session-title").getByText("browser-e2e", { exact: true }),
   });
   await session.click();
-  await expect(page.locator(".forwards-bar")).toBeVisible();
+  await expect(page.locator(".session-shares")).toBeVisible();
   await expect(page.locator(".terminal-debug-bar")).toBeVisible();
   await expect(page.locator(".terminal-debug-toggle")).toHaveCount(0);
   await expect(page.locator(".term-host")).toBeVisible();
@@ -47,9 +47,8 @@ test("Focus mode gives the active session terminal the full content viewport", a
     await page.getByRole("button", { name: "enter focus mode" }).click();
     await expect(page.locator(".shell")).toHaveClass(/is-focus-mode/);
     await expect(page.getByRole("button", { name: "exit focus mode" })).toBeVisible();
-    await expect(page.locator(".pane-head")).toBeHidden();
     await expect(page.locator(".terminal-tabs")).toBeHidden();
-    await expect(page.locator(".forwards-bar")).toBeHidden();
+    await expect(page.locator(".session-shares")).toBeHidden();
     await expect(page.locator(".terminal-debug-bar")).toBeHidden();
     await expect(page).toHaveURL(`${sessionUrl}?focus=1`);
     await expect(terminalInput).toBeFocused();
@@ -67,7 +66,7 @@ test("Focus mode gives the active session terminal the full content viewport", a
     if (index === 0) await page.keyboard.press("Escape");
     else await page.getByRole("button", { name: "exit focus mode" }).click();
     await expect(page.locator(".shell")).not.toHaveClass(/is-focus-mode/);
-    await expect(page.locator(".forwards-bar")).toBeVisible();
+    await expect(page.locator(".session-shares")).toBeVisible();
     await expect(page.locator(".terminal-debug-bar")).toBeVisible();
     await expect(page).toHaveURL(sessionUrl);
     await expect(terminalInput).toBeFocused();

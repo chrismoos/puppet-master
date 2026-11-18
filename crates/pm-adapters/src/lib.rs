@@ -455,12 +455,10 @@ about, a short noun phrase such as \"Optimizing femtocell software\", and it is 
 name in the list. Goal is required on every report; it may remain the same across turns, but \
 must be constantly updated to reflect the current goal. The `headline` is \
 required: it is the current step, or the outcome when the turn ends, shown under the goal. \
-Never put the step in the goal or the goal in the headline. Keep headlines plain text (`&`, not `&amp;`). Optionally include `summary`, a timeline `note`, `glance` \
-(the 1-3 most important chips for the row), and `context` (fuller key/value facts like \
-preview_url, tests). Keep `glance` and `context` small, current, and high-signal. Treat 20 \
-context fields as a ceiling, not a target, and use `clear` to drop stale keys. When you are \
+Never put the step in the goal or the goal in the headline. Keep headlines plain text (`&`, not `&amp;`). Optionally include `glance`, \
+the 1-3 most important chips for the row, and keep them small, current, and high-signal. When you are \
 working in a git repository, report where you are in the `git` field — branch, worktree, and \
-whatever else you know — rather than as a glance chip or a context key, and send it again \
+whatever else you know — rather than as a glance chip, and send it again \
 after any checkout or worktree move so the dashboard does not show a branch you have left. \
 Call \
 `flag_blocked` the moment you need the user. Before ending a turn that cannot continue without \
@@ -3856,13 +3854,17 @@ console.log(JSON.stringify(sent));
             "it is the current step, or the outcome when the turn ends",
             "Never put the step in the goal or the goal in the headline",
             "Keep headlines plain text (`&`, not `&amp;`)",
-            "Keep `glance` and `context` small, current, and high-signal",
-            "Treat 20 context fields as a ceiling, not a target",
-            "use `clear` to drop stale keys",
+            "keep them small, current, and high-signal",
         ] {
             assert!(
                 REPORTING_BRIEF.contains(guidance),
                 "brief omits compact reporting guidance: {guidance}"
+            );
+        }
+        for dropped in ["`summary`", "`note`", "`context`", "`clear`"] {
+            assert!(
+                !REPORTING_BRIEF.contains(dropped),
+                "brief still asks for a field no client shows: {dropped}"
             );
         }
     }

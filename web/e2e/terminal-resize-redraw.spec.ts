@@ -73,7 +73,7 @@ test("a program that repaints on resize leaves one copy of its screen in every v
   await logIn(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.locator(".sb-session-row", { hasText: "browser-e2e" }).first().click();
-  await page.locator(".terminal-tabs button", { hasText: "+ Shell" }).click();
+  await page.getByRole("button", { name: "New shell" }).click();
   await expect(page.locator(".terminal-tabs")).toContainText("shell");
   const cwd = isolatedDaemon.session("browser-e2e")!.cwd;
   await writeFile(join(cwd, "redraw.sh"), REDRAWING_PROGRAM);
@@ -83,10 +83,10 @@ test("a program that repaints on resize leaves one copy of its screen in every v
   await expect.poll(() => headerCopies(page)).toBe(1);
   const socketsBefore = await countTerminalSockets(page);
 
-  await page.getByRole("button", { name: "info" }).click();
-  await expectOneHeader(page, "info pane opened");
-  await page.getByRole("button", { name: "info" }).click();
-  await expectOneHeader(page, "info pane closed");
+  await page.getByRole("button", { name: "Hide session list" }).click();
+  await expectOneHeader(page, "session list hidden");
+  await page.getByRole("button", { name: "Show session list" }).click();
+  await expectOneHeader(page, "session list shown");
 
   await page.setViewportSize({ width: 1400, height: 600 });
   await expectOneHeader(page, "shorter window");
@@ -107,7 +107,7 @@ test("a program that repaints on resize leaves one copy of its screen in every v
   await viewer.goto(page.url());
   await expect.poll(() => headerCopies(viewer)).toBe(1);
   await expectOneHeader(page, "first viewer after a second viewer took the size");
-  await page.getByRole("button", { name: "info" }).click();
+  await page.getByRole("button", { name: "Hide session list" }).click();
   await expectOneHeader(page, "first viewer resized again");
   await expectOneHeader(viewer, "second viewer following");
   await viewer.close();

@@ -145,8 +145,7 @@ async function installMetrics(page: Page): Promise<void> {
             }
             const action = metrics.floodAction;
             if (action?.url === url && action.started === undefined && stream.bytes >= action.triggerBytes) {
-              const button = [...document.querySelectorAll<HTMLButtonElement>(".terminal-tabs button")]
-                .find((candidate) => candidate.textContent?.trim() === "+ Shell");
+              const button = document.querySelector<HTMLButtonElement>('.terminal-tabs button[aria-label="New shell"]');
               if (button) {
                 action.started = performance.now();
                 button.click();
@@ -203,8 +202,7 @@ async function createShellToReplay(page: Page): Promise<number> {
     const known = new Set(Object.keys(metrics.streams).map((url) => new URL(url, location.href).pathname));
     const newReplay = () => Object.entries(metrics.streams)
       .find(([url, stream]) => !known.has(new URL(url, location.href).pathname) && stream.replayEnds.length > 0);
-    const button = [...document.querySelectorAll<HTMLButtonElement>(".terminal-tabs button")]
-      .find((candidate) => candidate.textContent?.trim() === "+ Shell");
+    const button = document.querySelector<HTMLButtonElement>('.terminal-tabs button[aria-label="New shell"]');
     if (!button) throw new Error("missing shell creation button");
     const started = performance.now();
     button.click();
@@ -310,11 +308,10 @@ test.describe("terminal responsiveness", () => {
     const samples: number[] = [];
     for (let index = 0; index < CLOSE_COUNT; index += 1) {
       await page.locator(".terminal-tab").last().click();
-      await page.getByRole("button", { name: "close", exact: true }).waitFor();
+      await page.locator(".shell-tab.active .pane-tab-close").waitFor();
       samples.push(await page.evaluate(async ({ timeout }) => {
         const before = document.querySelectorAll(".terminal-tab").length;
-        const close = [...document.querySelectorAll<HTMLButtonElement>(".terminal-tabs button")]
-          .find((button) => button.textContent?.trim() === "close");
+        const close = document.querySelector<HTMLButtonElement>(".shell-tab.active .pane-tab-close");
         if (!close) throw new Error("missing shell close button");
         const started = performance.now();
         close.click();

@@ -875,29 +875,19 @@ fn base_tool_definitions() -> Value {
                 ends: one terse present-tense line (<80 chars), e.g. \"Swapping cookie checks — \
                 3/5 files\". Never put the step in the goal or the goal in the headline. Keep \
                 headlines plain text (`&`, not `&amp;`). Everything else is optional and only \
-                changes what you send: \
-                `summary` (a few sentences for the detail view), `note` (a timestamped \
-                timeline entry), `glance` (the 1–3 most important chips on the row — \
-                replace-all, most important first, extremely terse; max 3), `context` (fuller \
-                key/value facts for the detail panel — upserts by key, e.g. branch, \
-                preview_url, tests), and `clear` (context keys to drop when stale). Keep \
-                `glance` and `context` small, current, and high-signal. Treat 20 context fields \
-                as a ceiling, not a target, and use `clear` to drop stale keys. Prefer \
-                well-known keys (`status`, `tests`, `preview_url`). \
+                changes what you send: `glance` is the 1–3 most important chips on the row \
+                (replace-all, most important first, extremely terse; max 3). Keep `glance` \
+                small, current, and high-signal. \
                 `git` is its own structured field — report the branch, worktree, and \
-                anything else you know there rather than spending a glance chip or a \
-                context key on it, and resend it whenever you check out or move. \
+                anything else you know there rather than spending a glance chip on it, and \
+                resend it whenever you check out or move. \
                 This creates no files or output — it only updates the dashboard.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "goal": { "type": "string", "description": "REQUIRED. What the session is about, a short noun phrase that names it in the list (e.g. 'Optimizing femtocell software'). Goal may remain the same across turns, but should be constantly updated to reflect the current goal." },
                     "headline": { "type": "string", "description": "REQUIRED. The current step, or the outcome when the turn ends: one terse present-tense plain-text line (<80 chars); use '&', not '&amp;'" },
-                    "summary": { "type": "string", "description": "A few sentences for the detail view" },
-                    "note": { "type": "string", "description": "A timestamped timeline entry, e.g. 'tests passing'" },
                     "glance": { "type": "array", "description": "The 1–3 highest-signal current chips on the row (replace-all, max 3)", "items": field_schema() },
-                    "context": { "type": "array", "description": "Small set of current, high-signal detail facts, upserted by key (20 is a ceiling, not a target)", "items": field_schema() },
-                    "clear": { "type": "array", "description": "Stale context keys to remove", "items": { "type": "string" } },
                     "git": {
                         "type": "object",
                         "description": "Where this session sits in git. Send what you know; an omitted field keeps its stored value, so a branch change needs only `branch`. Resend after any checkout, worktree move, or commit.",
@@ -1940,6 +1930,9 @@ fn post_briefing(daemon: &Daemon, session_id: u64, bucket_id: u64, args: &Value)
     }
 }
 
+/// `summary`, `note`, `context` and `clear` are no longer offered, but an agent
+/// still holding the older schema sends them, so they are accepted rather than
+/// failing its report.
 const REPORT_FIELDS: &[&str] = &[
     "goal", "headline", "summary", "note", "glance", "context", "clear", "git",
 ];

@@ -292,7 +292,7 @@ async function runProbesTolerant(page: Page, url: string, label: string, out: st
 
 async function openShell(page: Page): Promise<string> {
   const before = await socketCount(page);
-  await page.locator(".terminal-tabs button", { hasText: "+ Shell" }).click();
+  await page.getByRole("button", { name: "New shell" }).click();
   const url = await latestTerminalSocket(page, before);
   const terminalId = new URL(url, page.url()).pathname.split("/").at(-1)!;
   await expectTerminalRevealed(page, `t:${terminalId}`);

@@ -30,11 +30,11 @@ test("forward routes load relative assets and isolate opening cookies across pre
     await logIn(page);
     const urls: string[] = [];
     // The previous session's forward stays mounted for an instant after the
-    // click, so each URL is read from the entry naming that session's own
+    // click, so each URL is read from the link naming that session's own
     // forward rather than from whichever link happens to be present.
     for (const [title, label] of [["browser-e2e", "first preview"], ["browser-e2e-two", "second preview"]] as const) {
       await page.locator(".sb-session").filter({ has: page.locator(".sb-session-title").getByText(title, { exact: true }) }).click();
-      const link = page.locator(".forward-entry").filter({ hasText: label }).locator(".forward-link");
+      const link = page.locator(".session-share-link").filter({ hasText: label });
       await expect(link).toBeVisible();
       const url = await link.getAttribute("href");
       expect(url).toContain("/forwards/");
@@ -42,7 +42,7 @@ test("forward routes load relative assets and isolate opening cookies across pre
     }
     expect(new Set(urls).size).toBe(2);
     const popupEvent = page.waitForEvent("popup");
-    await page.locator(".forward-link").click();
+    await page.locator(".session-share-link").click();
     const popup = await popupEvent;
     await expect(popup.locator("output")).toHaveText("preview ready");
     expect(popup.url()).not.toContain("fwd_token");
@@ -147,18 +147,14 @@ test("a supervisor's pane lists its workers' shared URLs with its own and opens 
     await page.locator(".sb-session")
       .filter({ has: page.locator(".sb-session-title").getByText("browser-e2e", { exact: true }) })
       .click();
-    const bar = page.locator(".forwards-bar");
-    // Newest first across the session and its workers, capped at four.
-    await expect(bar.locator(".forward-link")).toHaveText([
-      "later 3",
-      "later 2",
-      "later 1",
-      "sub-worker preview",
-    ]);
-    const more = bar.locator(".forwards-more");
-    await expect(more).toHaveText("2 more");
+    const shares = page.locator(".session-shares");
+    // The bar names only the newest share across the session and its workers.
+    await expect(shares.locator(".session-share-link")).toHaveText("later 3");
+    const more = shares.locator(".session-shares-more");
+    await expect(more).toHaveText("5 more");
     await more.click();
-    await expect(bar.locator(".forward-link")).toHaveText([
+    const menu = page.locator(".session-shares-menu");
+    await expect(menu.locator(".session-shares-row-link")).toHaveText([
       "later 3",
       "later 2",
       "later 1",
@@ -166,11 +162,11 @@ test("a supervisor's pane lists its workers' shared URLs with its own and opens 
       "worker preview",
       "supervisor preview",
     ]);
-    await expect(more).toHaveText("fewer");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
     await more.click();
-    await expect(bar.locator(".forward-entry")).toHaveCount(4);
 
-    const descendantLink = bar.locator(".forward-entry").filter({ hasText: "sub-worker preview" }).locator(".forward-link");
+    const descendantLink = menu.locator(".session-shares-row-link").filter({ hasText: "sub-worker preview" });
     const popupEvent = page.waitForEvent("popup");
     await descendantLink.click();
     const popup = await popupEvent;
@@ -182,8 +178,8 @@ test("a supervisor's pane lists its workers' shared URLs with its own and opens 
     await page.locator(".sb-session")
       .filter({ has: page.locator(".sb-session-title").getByText("fwd-sub-worker", { exact: true }) })
       .click();
-    await expect(page.locator(".forwards-bar .forward-link")).toHaveText(["sub-worker preview"]);
-    await expect(page.locator(".forwards-bar .forwards-more")).toHaveCount(0);
+    await expect(page.locator(".session-share-link")).toHaveText("sub-worker preview");
+    await expect(page.locator(".session-shares-more")).not.toContainText("more");
   } finally {
     target.closeAllConnections();
     await new Promise<void>((resolve, reject) => target.close(error => error ? reject(error) : resolve()));

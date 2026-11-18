@@ -89,23 +89,6 @@ export function forwardsNewestFirst(groups: readonly ForwardGroup[]): OwnedForwa
   return owned;
 }
 
-/** How many forwards a bar shows before the rest sit behind "more". */
-export const RECENT_FORWARDS_SHOWN = 4;
-
-/**
- * The forwards a bar shows: the newest few, or all of them once expanded.
- * A list that only just exceeds the limit is shown whole, since a "more"
- * control would take the space of the one entry it hides.
- */
-export function visibleForwards<T>(
-  forwards: readonly T[],
-  expanded: boolean,
-  limit = RECENT_FORWARDS_SHOWN,
-): { shown: readonly T[]; hidden: number } {
-  if (expanded || forwards.length <= limit + 1) return { shown: forwards, hidden: 0 };
-  return { shown: forwards.slice(0, limit), hidden: forwards.length - limit };
-}
-
 interface HttpUrlParts {
   origin: string;
   path: string;

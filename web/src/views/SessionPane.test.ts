@@ -1,6 +1,4 @@
-import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { SessionSchema } from "@puppet-master/client-core/gen/pm/v1/pm_pb";
 import { parseRoute } from "@puppet-master/client-core/router";
 import {
   canResumeSession,
@@ -14,33 +12,11 @@ import {
   reviewTabTitle,
   selectedPlanId,
   selectedReviewId,
-  sessionPaneTitle,
   selectionNeedsReset,
   sessionTabHref,
   shellTabLabel,
   terminalSelectionWasRemoved,
 } from "./SessionPane";
-
-describe("session pane title", () => {
-  it("shows the summary in place of the headline", () => {
-    expect(sessionPaneTitle(create(SessionSchema, {
-      id: 4n,
-      goal: "Moving auth to JWTs",
-      headline: "Swapping cookie checks",
-      summary: "Three of five handlers now read JWTs.",
-    }))).toBe("Three of five handlers now read JWTs.");
-  });
-
-  it("falls back to the headline, then the display name", () => {
-    expect(sessionPaneTitle(create(SessionSchema, {
-      id: 4n,
-      goal: "Moving auth to JWTs",
-      headline: "Swapping cookie checks",
-      summary: "  ",
-    }))).toBe("Swapping cookie checks");
-    expect(sessionPaneTitle(create(SessionSchema, { id: 4n, goal: "Moving auth to JWTs" }))).toBe("Moving auth to JWTs");
-  });
-});
 
 describe("session resume availability", () => {
   it("offers resume for saved conversations and restart for empty sessions", () => {

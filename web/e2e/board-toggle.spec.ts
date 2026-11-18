@@ -18,7 +18,7 @@ test("active Board control toggles back with terminal state intact", async ({ pa
   await page.locator(".sb-session").first().click();
   await expect(page.locator(".term-host .ghostty-canvas")).toBeVisible();
 
-  await page.getByRole("button", { name: "+ Shell" }).click();
+  await page.getByRole("button", { name: "New shell" }).click();
   const shellTab = page.locator(".terminal-tab").last();
   await expect(shellTab).toHaveClass(/active/);
   await expectTerminalRevealed(page, "t:");
@@ -59,7 +59,7 @@ test("active Board control toggles back with terminal state intact", async ({ pa
   // The tab rides in the address, which is what makes the shell above
   // still be the selected one after the round trip.
   await expect(page).toHaveURL(/#\/session\/\d+(\?tab=\d+)?$/);
-  await page.getByRole("button", { name: "close", exact: true }).click();
+  await page.locator(".shell-tab .pane-tab-close").click();
   await expect(page.locator(".terminal-tab")).toHaveCount(0);
 });
 

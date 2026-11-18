@@ -1,19 +1,20 @@
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AGENT_ONLY_LAYOUT, AgentPanes, HiddenPaneTray, isPaneForward, layoutHasPanes, paneTerminalIds, parseSessionLayout } from "./AgentPanes";
-import { ContextPanel } from "../components/ContextPanel";
 import { sessionRoutePath } from "@puppet-master/client-core/router";
 import { navigate } from "../router";
 import { ReviewPage } from "./ReviewPage";
 import { PlanWorkspace } from "./PlanWorkspace";
 import { StateBadge } from "../components/StateBadge";
+import { SessionInfoButton } from "../components/SessionInfoButton";
+import { SessionShares } from "./SessionShares";
 import { UnavailableWorkerChip, WorkerChip } from "../components/WorkerChip";
-import { LOCAL_WORKER_ID, agentLabel, sessionDisplayName, sessionElapsed, sessionEnded, stateStyle, unescapeHtml } from "@puppet-master/client-core/format";
+import { LOCAL_WORKER_ID, agentLabel, sessionDisplayName, sessionElapsed, sessionEnded, sessionStatusLine, stateStyle } from "@puppet-master/client-core/format";
 import { useAppState, useClient, useNow } from "../state/hooks";
 import { workerUnavailableReason } from "@puppet-master/client-core/state/worker";
-import { forwardsForSession, forwardsNewestFirst, visibleForwards } from "@puppet-master/client-core/state/forwards";
+import { forwardsForSession, forwardsNewestFirst } from "@puppet-master/client-core/state/forwards";
 import { debugChips, type TerminalLayerDebug } from "../ws/terminalDiagnostics";
 import type { TerminalStage } from "../ws/terminal";
-import { PlanState, TerminalKind, type Session, type SessionForward } from "@puppet-master/client-core/gen/pm/v1/pm_pb";
+import { PlanState, TerminalKind, type SessionForward } from "@puppet-master/client-core/gen/pm/v1/pm_pb";
 import { shellTabLabel } from "@puppet-master/client-core/terminal/label";
 import { SessionKillDialog } from "./SessionKillDialog";
 import { browserJsonFetch } from "../api/http";
@@ -26,13 +27,6 @@ import { NativeTerminalStatus } from "./NativeTerminalStatus";
 /// Distinguishes a plan tab from a terminal id in the same selection.
 const PLAN_TAB_PREFIX = "plan:";
 
-/// The middle mouse button in a MouseEvent. The right button is left to the
-/// browser so the context menu can copy the link like any other.
-const MIDDLE_BUTTON = 1;
-
-export function forwardName(forward: Pick<SessionForward, "label" | "sourcePath" | "workerPort">): string {
-  return forward.label || forward.sourcePath || `port ${forward.workerPort}`;
-}
 
 /// What a review's tab says. A range makes a poor name when several
 /// are open, so an agent is asked for one; this only keeps it short
@@ -169,12 +163,6 @@ export function removedTerminalIds(
   return [...previousTerminalIds].filter((id) => !terminalIds.has(id));
 }
 
-/** The pane header's line: where things stand, else the current step, else the session's name. */
-export function sessionPaneTitle(session: Session): string {
-  const text = session.summary.trim() || session.headline.trim();
-  return text ? unescapeHtml(text) : sessionDisplayName(session);
-}
-
 export function canResumeSession(ended: boolean, resumable: boolean, taskPrompt: string): boolean {
   return ended && (resumable || taskPrompt.length === 0);
 }
@@ -222,7 +210,6 @@ export function SessionPane({
       ),
     [sessionId, routeFocus, selectedTerminal],
   );
-  const [contextOpen, setContextOpen] = useState(false);
   const [killConfirmOpen, setKillConfirmOpen] = useState(false);
   const [liveTitles, setLiveTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const [debugOpen] = useState(
@@ -270,9 +257,6 @@ export function SessionPane({
       .filter((owned) => !isPaneForward(owned.forward.slug, sessionId)),
     [state.sessions, state.forwards, sessionId],
   );
-  const [forwardsExpandedFor, setForwardsExpandedFor] = useState<string | null>(null);
-  const forwardsExpanded = forwardsExpandedFor === sessionId;
-  const { shown: shownForwards, hidden: hiddenForwards } = visibleForwards(forwards, forwardsExpanded);
   const terminals = useMemo(
     () => [...state.terminals.values()]
       .filter((terminal) => terminal.sessionId.toString() === sessionId)
@@ -395,9 +379,9 @@ export function SessionPane({
     });
   };
 
-  const activateForward = (event: MouseEvent, forwardId: string, url: string) => {
+  const activateForward = (event: MouseEvent, forward: SessionForward) => {
     event.preventDefault();
-    run(openForward(browserJsonFetch, browserWindowOpener, forwardId, url));
+    run(openForward(browserJsonFetch, browserWindowOpener, forward.id.toString(), forward.url));
   };
 
   const resume = () =>
@@ -407,53 +391,8 @@ export function SessionPane({
       }),
     );
 
-  const changeToken = session
-    ? `${session.state}:${session.headline}:${session.stateDetail}`
-    : "";
-
   return (
     <section className="pane">
-      <header className="pane-head">
-        {session ? (
-          <>
-            <button
-              type="button"
-              className="btn session-kill-button"
-              aria-label={`Kill ${sessionDisplayName(session)}`}
-              disabled={ended || Boolean(unavailableReason)}
-              title={unavailableReason ?? "Stop this agent session"}
-              onClick={() => setKillConfirmOpen(true)}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 2v6M4.2 4.5a5 5 0 1 0 7.6 0" />
-              </svg>
-            </button>
-            <StateBadge state={session.state} />
-            <span className="pane-title" title={sessionPaneTitle(session)}>
-              {sessionPaneTitle(session)}
-            </span>
-            <span className="agent-tag">{agentLabel(session.agent)}</span>
-            {project && <span className="pane-project">{project.name}</span>}
-            {worker && <WorkerChip worker={worker} />}
-            {workerUnavailable && <UnavailableWorkerChip workerId={session.workerId} />}
-            <span className="session-elapsed">{sessionElapsed(session, now)}</span>
-            <div className="topbar-spacer" />
-            {canResume && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={Boolean(unavailableReason)}
-                title={unavailableReason ?? undefined}
-                onClick={resume}
-              >
-                {session.resumable ? "resume" : "restart"}
-              </button>
-            )}
-          </>
-        ) : (
-          <span className="pane-title">session {sessionId}</span>
-        )}
-      </header>
       {error && (
         <div className="flash-error" role="alert">
           <span>{error}</span>
@@ -468,78 +407,51 @@ export function SessionPane({
           <span>Recovery is automatic when it reconnects. Terminal input is paused.</span>
         </div>
       )}
-      {session && forwards.length > 0 && (
-        <div className="forwards-bar">
-          {shownForwards.map(({ forward }) => (
-            <span className="forward-entry" key={forward.id.toString()}>
-              {forward.sourcePath && (
-                <span className="forward-kind" title={`shared directory ${forward.sourcePath}`}>
-                  dir
-                </span>
-              )}
-              {forward.url ? (
-                <a
-                  className="forward-link"
-                  href={forward.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={forward.sourcePath ? `${forward.sourcePath} at ${forward.url}` : forward.url}
-                  onClick={(event) => activateForward(event, forward.id.toString(), forward.url)}
-                  onAuxClick={(event) => {
-                    if (event.button === MIDDLE_BUTTON) activateForward(event, forward.id.toString(), forward.url);
-                  }}
-                >
-                  {forwardName(forward)}
-                </a>
-              ) : (
-                <>
-                  <span className="forward-label" title={forward.sourcePath || undefined}>
-                    {forwardName(forward)}
-                  </span>
-                  <span className="muted-line">unbound</span>
-                </>
-              )}
-              {forward.targetReachable === false && (
-                <span className="forward-dead">
-                  {forward.sourcePath ? "not being served" : "server not running"}
-                </span>
-              )}
-              <button
-                type="button"
-                className="btn forward-close"
-                title={forward.sourcePath ? "stop sharing this directory" : "close this forward"}
-                onClick={() => run(client.closeForward(forward.id))}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {(hiddenForwards > 0 || forwardsExpanded) && (
-            <button
-              type="button"
-              className="btn forwards-more"
-              aria-expanded={forwardsExpanded}
-              onClick={() => setForwardsExpandedFor(forwardsExpanded ? null : sessionId)}
-            >
-              {forwardsExpanded ? "fewer" : `${hiddenForwards} more`}
-            </button>
-          )}
-        </div>
-      )}
       <div className="term-wrap">
         <div className="terminal-tabs">
-          <button type="button" className={`btn ${selectedTerminal === "agent" ? "active" : ""}`} onClick={() => setSelectedTerminal("agent")}>agent</button>
-          {terminals.filter((t) => t.kind === TerminalKind.SHELL && !paneTerminals.has(t.id.toString())).map((terminal) => (
-            <button
-              type="button"
-              className={`btn terminal-tab ${selectedTerminal === terminal.id.toString() ? "active" : ""}`}
-              key={terminal.id.toString()}
-              title={liveTitles.get(terminal.id.toString()) ?? stage.terminalCommand(terminal.id) ?? terminal.title}
-              onClick={() => setSelectedTerminal(terminal.id.toString())}
-            >
-              {shellTabLabel(terminal.id, terminal.title, liveTitles.get(terminal.id.toString()) ?? stage.terminalCommand(terminal.id))}
+          <span className={`pane-tab agent-tab ${selectedTerminal === "agent" ? "active" : ""}`}>
+            <button type="button" className={`pane-tab-label ${selectedTerminal === "agent" ? "active" : ""}`} onClick={() => setSelectedTerminal("agent")}>
+              {session && <span className={`state-dot ${stateStyle(session.state).className}`} aria-hidden="true" />}
+              agent
             </button>
-          ))}
+            {session && !ended && (
+              <button
+                type="button"
+                className="pane-tab-close session-kill-button"
+                aria-label={`Kill ${sessionDisplayName(session)}`}
+                disabled={Boolean(unavailableReason)}
+                title={unavailableReason ?? "Stop this agent session"}
+                onClick={() => setKillConfirmOpen(true)}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+              </button>
+            )}
+          </span>
+          {terminals.filter((t) => t.kind === TerminalKind.SHELL && !paneTerminals.has(t.id.toString())).map((terminal) => {
+            const label = shellTabLabel(terminal.id, terminal.title, liveTitles.get(terminal.id.toString()) ?? stage.terminalCommand(terminal.id));
+            return (
+              <span className={`pane-tab shell-tab ${selectedTerminal === terminal.id.toString() ? "active" : ""}`} key={terminal.id.toString()}>
+                <button
+                  type="button"
+                  className={`pane-tab-label terminal-tab ${selectedTerminal === terminal.id.toString() ? "active" : ""}`}
+                  title={liveTitles.get(terminal.id.toString()) ?? stage.terminalCommand(terminal.id) ?? terminal.title}
+                  onClick={() => setSelectedTerminal(terminal.id.toString())}
+                >
+                  {label}
+                </button>
+                <button
+                  type="button"
+                  className="pane-tab-close"
+                  aria-label={`Close ${label}`}
+                  disabled={Boolean(unavailableReason)}
+                  title={unavailableReason ?? "Close this shell"}
+                  onClick={() => run(client.closeTerminal(terminal.id))}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+                </button>
+              </span>
+            );
+          })}
           {reviews.map((review) => {
             const unseen = reviewHasUnseen(
               review,
@@ -548,7 +460,7 @@ export function SessionPane({
             return (
               <a
                 key={review.id.toString()}
-                className={`btn terminal-tab review-tab ${openedReview === review.id.toString() ? "active" : ""}`}
+                className={`pane-tab terminal-tab review-tab ${openedReview === review.id.toString() ? "active" : ""}`}
                 title={reviewTabTitle(review.label, review, unseen)}
                 href={sessionTabHref(location, sessionId, reviewTabId(review.id))}
                 target="_blank"
@@ -572,7 +484,7 @@ export function SessionPane({
           {plans.map((plan) => (
             <a
               key={plan.id.toString()}
-              className={`btn terminal-tab plan-tab ${openedPlan === plan.id.toString() ? "active" : ""}`}
+              className={`pane-tab terminal-tab plan-tab ${openedPlan === plan.id.toString() ? "active" : ""}`}
               title={`${plan.name} — ${plan.state === PlanState.ACTIVE ? "active" : plan.state === PlanState.ACCEPTED ? "accepted" : "archived"}`}
               href={sessionTabHref(location, sessionId, planTabId(plan.id))}
               target="_blank"
@@ -583,19 +495,53 @@ export function SessionPane({
               {plan.activeDecisionId !== undefined && <span className="plan-tab-attention" aria-label="decision waiting" />}
             </a>
           ))}
-          <button type="button" className="btn" disabled={Boolean(unavailableReason)} title={unavailableReason ?? undefined} onClick={() => run(client.createShell(BigInt(sessionId)).then((outcome) => { if (outcome.createdId) setSelectedTerminal(outcome.createdId.toString()); }))}>+ Shell</button>
-          {selected?.kind === TerminalKind.SHELL && <button type="button" className="btn btn-danger" disabled={Boolean(unavailableReason)} title={unavailableReason ?? undefined} onClick={() => run(client.closeTerminal(selected.id))}>close</button>}
+          <button
+            type="button"
+            className="terminal-tabs-icon"
+            aria-label="New shell"
+            disabled={Boolean(unavailableReason)}
+            title={unavailableReason ?? "New shell"}
+            onClick={() => run(client.createShell(BigInt(sessionId)).then((outcome) => { if (outcome.createdId) setSelectedTerminal(outcome.createdId.toString()); }))}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>
+          </button>
           <div className="terminal-tabs-spacer" />
           <HiddenPaneTray sessionId={sessionId} layout={paneLayout} />
           {session && (
+            <SessionShares
+              forwards={forwards.map((owned) => owned.forward)}
+              now={now}
+              onOpen={activateForward}
+              onClose={(forward) => run(client.closeForward(forward.id))}
+            />
+          )}
+          {session && canResume && (
             <button
               type="button"
-              className={`btn terminal-context-toggle ${contextOpen ? "active" : ""}`}
-              aria-pressed={contextOpen}
-              onClick={() => setContextOpen((v) => !v)}
+              className="terminal-tabs-resume"
+              disabled={Boolean(unavailableReason)}
+              title={unavailableReason ?? undefined}
+              onClick={resume}
             >
-              info
+              {session.resumable ? "resume" : "restart"}
             </button>
+          )}
+          {session && (
+            <SessionInfoButton
+              title={sessionDisplayName(session)}
+              rows={[
+                ...(sessionStatusLine(session) ? [{ label: "now", value: sessionStatusLine(session) }] : []),
+                { label: "state", value: <StateBadge state={session.state} /> },
+                { label: "agent", value: agentLabel(session.agent) },
+                { label: "project", value: project?.name ?? `project ${session.projectId}` },
+                {
+                  label: "worker",
+                  value: worker ? <WorkerChip worker={worker} /> : workerUnavailable ? <UnavailableWorkerChip workerId={session.workerId} /> : "local",
+                },
+                { label: "running", value: sessionElapsed(session, now) },
+                { label: "session", value: `#${session.id}` },
+              ]}
+            />
           )}
         </div>
         <div className="term-body">
@@ -685,15 +631,6 @@ export function SessionPane({
               </div>
             )}
           </div>
-          {session && contextOpen && (
-            <ContextPanel
-              context={state.contexts.get(sessionId)}
-              sessionId={sessionId}
-              changeToken={changeToken}
-              summary={session.summary}
-              activity={session.activity}
-            />
-          )}
         </div>
       </div>
       {session && killConfirmOpen && !ended && (

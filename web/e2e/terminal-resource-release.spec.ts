@@ -133,7 +133,7 @@ test("ended, failed, and removed terminals release cached layers and sockets", a
   // A removed shell uses its terminal cache address and closes its own socket.
   const terminalIdOf = (url: string) => url.match(/\/ws\/terminal\/(\d+)/)?.[1];
   const terminalsBeforeShell = new Set((await terminalSockets(page)).map((record) => terminalIdOf(record.url)));
-  await page.getByRole("button", { name: "+ Shell", exact: true }).click();
+  await page.getByRole("button", { name: "New shell", exact: true }).click();
   await expect(page.getByRole("button", { name: /shell \d+/ })).toBeVisible();
   // The tab paints before the shell's socket opens, so the shell is the first socket for an unseen terminal.
   const shellRecord = async () => (await terminalSockets(page))

@@ -283,14 +283,14 @@ test("directory-bar height changes cannot expose or resize the outgoing session"
   });
   await row("browser-e2e").click();
   await expectTerminalRevealed(page, `s:${first}`);
-  await expect(page.locator(".forwards-bar")).toBeHidden();
+  await expect(page.locator(".session-shares")).toBeHidden();
   await twoPaints(page);
   const firstGrid = (await samples(page)).at(-1)!.shown[0].painted;
   await page.screenshot({ path: testInfo.outputPath("atomic-before.png") });
   await page.evaluate((id) => { (window as ProbeWindow).__holdTerminal = `s:${id}`; }, second);
   await clearSamples(page);
   await row("browser-e2e-two").click();
-  await expect(page.locator(".forwards-bar")).toBeVisible();
+  await expect(page.locator(".session-shares")).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as ProbeWindow).__heldFrames)).toBeGreaterThan(0);
   await twoPaints(page);
   await page.screenshot({ path: testInfo.outputPath("atomic-loading.png") });

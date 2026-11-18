@@ -83,7 +83,7 @@ test("a dragged window reflows its terminal before the snapshot at the new size 
   await page.setViewportSize({ width: 900, height: 900 });
   await logIn(page);
   await page.locator(".sb-session-row", { hasText: "browser-e2e" }).first().click();
-  await page.locator(".terminal-tabs button", { hasText: "+ Shell" }).click();
+  await page.getByRole("button", { name: "New shell" }).click();
   await expect(page.locator(".terminal-tabs")).toContainText("shell");
   const cwd = isolatedDaemon.session("browser-e2e")!.cwd;
   await writeFile(join(cwd, "boxed.sh"), BOXED_PROGRAM);
@@ -121,7 +121,7 @@ test("terminal top padding stays fixed as history fills the screen and height ch
   await page.setViewportSize({ width: 1200, height: 900 });
   await logIn(page);
   await page.locator(".sb-session-row", { hasText: "browser-e2e" }).first().click();
-  await page.locator(".terminal-tabs button", { hasText: "+ Shell" }).click();
+  await page.getByRole("button", { name: "New shell" }).click();
   await expect(page.locator(".terminal-tabs")).toContainText("shell");
   await expectTerminalRevealed(page, "t:");
   await expect.poll(() => settled(page)).toBe(true);

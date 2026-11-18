@@ -1215,9 +1215,13 @@ async fn report_tool_schema_keeps_live_status_compact_and_current() {
         .unwrap();
     let description = report["description"].as_str().unwrap();
     assert!(description.contains("Keep headlines plain text (`&`, not `&amp;`)"));
-    assert!(description.contains("Keep `glance` and `context` small, current, and high-signal"));
-    assert!(description.contains("Treat 20 context fields as a ceiling, not a target"));
-    assert!(description.contains("use `clear` to drop stale keys"));
+    assert!(description.contains("Keep `glance` small, current, and high-signal"));
+    for dropped in ["`summary`", "`note`", "`context`", "`clear`"] {
+        assert!(
+            !description.contains(dropped),
+            "report still asks for {dropped}"
+        );
+    }
 
     assert!(description.contains("Never put the step in the goal or the goal in the headline"));
 
@@ -2050,9 +2054,7 @@ fn compiled_default_instructions_keep_live_status_compact_and_current() {
             .unwrap();
         for guidance in [
             "Keep headlines plain text (`&`, not `&amp;`)",
-            "Keep `glance` and `context` small, current, and high-signal",
-            "Treat 20 context fields as a ceiling, not a target",
-            "use `clear` to drop stale keys",
+            "keep them small, current, and high-signal",
         ] {
             assert!(
                 compiled.contains(guidance),

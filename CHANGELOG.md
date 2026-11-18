@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- [Web] The session pane header is one row of tabs: the agent tab shows the session state and its × stops the session, each shell closes from its own ×, "+" opens a shell, and hovering the (i) button shows the session's project, worker and running time.
+
+- [Web] A session's shares sit in the tab bar as its newest share, with a menu listing every share's status and its copy link and stop sharing buttons.
+
+- [Web] The session info panel is removed, along with the summary, context fields and report timeline it showed.
+
+- [Web] Session titles in the sidebar use regular weight.
+
+- [Daemon] Agents are no longer asked to report a summary, timeline notes or context fields, which shortens every session's instructions. Reports that still include them are accepted.
+
 ## 0.11.1 — 2026-11-17
 
 - [Daemon] Agent lifecycle hooks on a worker keep working after the pm binary is updated or rebuilt in place while the worker runs.
