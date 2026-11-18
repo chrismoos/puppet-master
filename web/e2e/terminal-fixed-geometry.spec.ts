@@ -271,7 +271,7 @@ test("a held replay never stretches the painted font when its container changes 
 });
 
 
-test("directory-bar height changes cannot expose or resize the outgoing session", async ({ page, isolatedDaemon }, testInfo) => {
+test("switching to a session with shares neither exposes nor resizes the outgoing session", async ({ page, isolatedDaemon }, testInfo) => {
   isolatedDaemon.seedSessionForward("browser-e2e-two", "preview");
   await isolatedDaemon.restart();
   await installProbe(page);
@@ -306,7 +306,8 @@ test("directory-bar height changes cannot expose or resize the outgoing session"
   await twoPaints(page);
   expectStable(await samples(page));
   const secondGrid = (await samples(page)).at(-1)!.shown[0].painted;
-  expect(secondGrid.rows).toBeLessThan(firstGrid.rows);
+  // Shares live in the tab bar, so a session that has them keeps the same terminal height.
+  expect(secondGrid).toEqual(firstGrid);
   await page.screenshot({ path: testInfo.outputPath("atomic-ready.png") });
   for (const [title, id, grid] of [
     ["browser-e2e", first, firstGrid],
