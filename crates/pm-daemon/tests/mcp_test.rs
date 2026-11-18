@@ -1243,14 +1243,12 @@ async fn report_tool_schema_keeps_live_status_compact_and_current() {
         .as_str()
         .unwrap()
         .contains("highest-signal current chips"));
-    assert!(properties["context"]["description"]
-        .as_str()
-        .unwrap()
-        .contains("20 is a ceiling, not a target"));
-    assert!(properties["clear"]["description"]
-        .as_str()
-        .unwrap()
-        .contains("Stale context keys"));
+    for dropped in ["summary", "note", "context", "clear"] {
+        assert!(
+            properties.get(dropped).is_none(),
+            "report schema still offers {dropped}"
+        );
+    }
 }
 
 #[tokio::test]
