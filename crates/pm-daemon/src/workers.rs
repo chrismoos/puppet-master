@@ -238,7 +238,7 @@ impl RelayState {
 }
 
 impl RelaySession {
-    fn new() -> Self {
+    fn new((cols, rows): (u16, u16)) -> Self {
         let (out_tx, _) = broadcast::channel(VIEWER_CHANNEL_CHUNKS);
         let (size_tx, _) = broadcast::channel(VIEWER_SIZE_CHANNEL_EVENTS);
         let (rewrite_tx, _) = broadcast::channel(VIEWER_SIZE_CHANNEL_EVENTS);
@@ -246,11 +246,7 @@ impl RelaySession {
             fed: std::sync::atomic::AtomicU64::new(0),
             viewer_progress: Mutex::new(Vec::new()),
             drained: tokio::sync::Notify::new(),
-            retained: Mutex::new(Retained::new(
-                SCROLLBACK_CAP_BYTES,
-                crate::mux::DEFAULT_COLS,
-                crate::mux::DEFAULT_ROWS,
-            )),
+            retained: Mutex::new(Retained::new(SCROLLBACK_CAP_BYTES, cols, rows)),
             out_tx,
             size_tx,
             rewrite_tx,
@@ -349,6 +345,11 @@ pub struct WorkerLink {
     /// own streams, which is the other direction.
     dial: Mutex<Option<Arc<StreamDial>>>,
     sessions: Mutex<HashMap<u64, Arc<RelaySession>>>,
+    /// The size each terminal had when its relay was dropped with its last
+    /// viewer. A worker gives its PTY the relay's size before snapshotting,
+    /// so a new relay starting at the default would resize the terminal
+    /// every time it is reopened.
+    remembered_sizes: Mutex<HashMap<u64, (u16, u16)>>,
     fs_seq: AtomicU64,
     /// What the peer announced it can do; 0 until it registers.
     protocol_version: AtomicU64,
@@ -393,6 +394,7 @@ impl WorkerLink {
             transport: WorkerTransport::Local(mux),
             dial: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
+            remembered_sizes: Mutex::new(HashMap::new()),
             fs_seq: AtomicU64::new(0),
             protocol_version: AtomicU64::new(0),
             snapshot_compatibility: Mutex::new(String::new()),
@@ -768,7 +770,15 @@ impl WorkerLink {
             .lock()
             .unwrap()
             .entry(session_id)
-            .or_insert_with(|| Arc::new(RelaySession::new()))
+            .or_insert_with(|| {
+                let size = self
+                    .remembered_sizes
+                    .lock()
+                    .unwrap()
+                    .remove(&session_id)
+                    .unwrap_or((crate::mux::DEFAULT_COLS, crate::mux::DEFAULT_ROWS));
+                Arc::new(RelaySession::new(size))
+            })
             .clone()
     }
 
@@ -1152,6 +1162,11 @@ impl WorkerLink {
         };
         let current = session.relay.lock().unwrap().stream_epoch == stream_epoch;
         if current {
+            let size = session.retained.lock().unwrap().size();
+            self.remembered_sizes
+                .lock()
+                .unwrap()
+                .insert(terminal_id, size);
             sessions.remove(&terminal_id);
         }
     }
@@ -1750,6 +1765,7 @@ impl WorkerRegistry {
             transport: WorkerTransport::Remote(to_worker),
             dial: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
+            remembered_sizes: Mutex::new(HashMap::new()),
             fs_seq: AtomicU64::new(0),
             protocol_version: AtomicU64::new(0),
             snapshot_compatibility: Mutex::new(String::new()),
@@ -2202,6 +2218,7 @@ mod tests {
             worker_id: 1,
             transport: WorkerTransport::Remote(to_worker),
             sessions: Mutex::new(HashMap::new()),
+            remembered_sizes: Mutex::new(HashMap::new()),
             fs_seq: AtomicU64::new(0),
             protocol_version: AtomicU64::new(0),
             snapshot_compatibility: Mutex::new(String::new()),
@@ -2452,6 +2469,29 @@ mod tests {
             pm_protocol::terminal_frame::encode_resize(1, 136, 42)
         );
         assert_eq!(link.relay_size(7), (136, 42));
+    }
+
+    #[test]
+    fn a_terminal_reopened_after_its_last_viewer_left_keeps_its_size() {
+        let link = link();
+        let StreamingViewerAttach::First { .. } = link.streaming_viewer_attach(7, None) else {
+            panic!("first viewer starts the stream");
+        };
+        let (upstream, _input) = mpsc::channel(4);
+        let epoch = link.connect_terminal_stream(7, 1, upstream);
+        link.mirror_terminal_resize(7, 136, 42);
+        link.disconnect_terminal_stream(7, epoch);
+
+        assert_eq!(
+            link.relay_size(7),
+            (136, 42),
+            "the next attach asks the worker for the size the terminal already has"
+        );
+        assert_eq!(
+            link.relay_size(8),
+            (crate::mux::DEFAULT_COLS, crate::mux::DEFAULT_ROWS),
+            "a terminal never opened still starts at the default"
+        );
     }
 
     #[test]
