@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.2 — 2026-12-03
 
 - [Daemon] Reopening a remote worker session after its last viewer left keeps its terminal size instead of resizing it to 120×32 first.
 
