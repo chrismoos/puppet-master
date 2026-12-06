@@ -195,9 +195,16 @@ impl BrowserRuntime {
     }
 }
 
+const NAVIGATE_DESCRIPTION: &str = "Navigate to a URL. Meant mainly for local and loopback \
+services such as dev servers and published pages. Ask the user before visiting public internet \
+sites.";
+
 pub fn tool_definitions() -> Vec<Value> {
     let mut tools: Vec<Value> = serde_json::from_str(include_str!("../browser-runtime/tools.json"))
         .expect("browser tool schemas");
+    if let Some(navigate) = tools.iter_mut().find(|t| t["name"] == "browser_navigate") {
+        navigate["description"] = json!(NAVIGATE_DESCRIPTION);
+    }
     tools.push(json!({
         "name":"browser_contexts",
         "description":"List, create, or close isolated browser contexts in your session. Reuse default unless separate cookies or a different logged-in user are required. Contexts share one Chromium process, have separate cookies and storage, and are temporary. At most four including default. Creating another requires a reason. Closing default resets its state on next use.",
@@ -415,6 +422,13 @@ mod tests {
         assert!(!is_tool("browser_run_code"));
         assert!(!is_tool("browser_run_code_unsafe"));
         let tools = tool_definitions();
+        let navigate = tools
+            .iter()
+            .find(|t| t["name"] == "browser_navigate")
+            .unwrap();
+        let description = navigate["description"].as_str().unwrap();
+        assert!(description.contains("local and loopback"));
+        assert!(description.contains("Ask the user before visiting public internet sites"));
         let tabs = tools.iter().find(|t| t["name"] == "browser_tabs").unwrap();
         assert!(tabs["inputSchema"]["properties"]
             .get("isolatedContext")

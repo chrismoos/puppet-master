@@ -494,7 +494,11 @@ trailing-slashed, and configure dev-server WebSocket/HMR paths under the same pr
 the user asks to see something running, a live view, or a page beside you, open it as a pane \
 with `open_terminal` or `open_page` instead of describing it. Panes are for the user to \
 watch, not for your own background work. Use PM's managed browser tools for browsing and \
-interactive browser testing. Reuse the default browser context. Only create another with \
+interactive browser testing. The managed browser is mainly for testing local and \
+loopback services, such as a dev server, a throwaway daemon, or a page you published. Do \
+not use it to visit public internet sites unless the user has authorized it first, and ask \
+before browsing them rather than after. Prefer your own fetch or search tools for reading \
+public documentation. Reuse the default browser context. Only create another with \
 `browser_contexts` when separate cookies or a different logged-in user are needed, and give \
 a reason. Use `show_browser` when the user asks to watch. The pane follows that context's \
 active tab and is read-only. Page-level JavaScript is available through `browser_evaluate`; \
@@ -3820,6 +3824,10 @@ console.log(JSON.stringify(sent));
             "open it as a pane",
             "Panes are for the user to \
              watch, not for your own background work",
+            "mainly for testing local and \
+             loopback services",
+            "Do \
+             not use it to visit public internet sites unless the user has authorized it first",
         ] {
             assert!(
                 REPORTING_BRIEF.contains(guidance),
