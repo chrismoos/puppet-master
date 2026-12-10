@@ -362,7 +362,7 @@ pub(crate) const REVIEW_SELECT: &str =
 /// What a review's threads add up to, for the row and the tab badge.
 /// A thread the agent is mid-answer on still counts as open, because
 /// the reviewer is still owed something.
-fn fill_thread_latest(conn: &Connection, review: &mut Review) -> rusqlite::Result<()> {
+pub(crate) fn fill_thread_latest(conn: &Connection, review: &mut Review) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT t.id, MAX(m.id) FROM review_threads t \
          JOIN review_messages m ON m.thread_id = t.id \
@@ -378,7 +378,7 @@ fn fill_thread_latest(conn: &Connection, review: &mut Review) -> rusqlite::Resul
     Ok(())
 }
 
-fn fill_counts(conn: &Connection, review: &mut Review) -> rusqlite::Result<()> {
+pub(crate) fn fill_counts(conn: &Connection, review: &mut Review) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT state, COUNT(*) FROM review_threads WHERE review_id = ?1 GROUP BY state",
     )?;

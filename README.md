@@ -40,6 +40,9 @@ containers. Your agents use their existing CLIs, accounts, and model settings.
 - **Choose your models.** Configure model profiles and project defaults for
   supported agents, including custom provider endpoints.
 
+Switching between sessions is instant and older scrollback loads as you scroll
+up. Drop a file on a terminal to hand it to that session's agent.
+
 ## Get started
 
 Prebuilt binaries are available for **macOS on Apple Silicon** and **Linux on
@@ -93,30 +96,6 @@ your phone. Return to the web dashboard to continue working at your desk.
 
 See the [iOS guide](https://puppet-master.xyz/docs/guides/ios/) for setup and
 [apps/mobile](apps/mobile/) for the app source.
-
-## Use it as a Mac app
-
-The desktop app opens your controller in its own window, with desktop
-notifications and a Dock badge for sessions waiting on you. It is a client of
-the controller you already run. See [apps/desktop](apps/desktop/) to build it.
-
-A terminal has one shared size across viewers. Web and mobile let you choose
-whether to resize it to fit your current view.
-
-The browser preloads recent content for every active session, prioritizing the
-selected session and then recently viewed sessions. Eight terminals stay ready
-to render, and other sessions share a 64 MiB recent-content cache. Background
-preloading does not resize terminals. Older scrollback loads in batches when
-you scroll toward the beginning of the loaded history. For example, open a
-session, switch to another, and scroll upward to fetch its older output.
-Disconnected sessions still use the normal reconnect view. If an older-history
-snapshot expires, the browser refreshes its recent snapshot before continuing.
-Existing stored scrollback and mobile terminal behavior are unchanged.
-
-Drop a file on a session's terminal in the browser and it is stored on the
-host that runs that session, with its path typed into the composer for you to
-send. A session on a remote host gets the file on that host, where its agent
-can read it.
 
 ## Let agents browse and show their work
 
@@ -177,6 +156,10 @@ controller runs, the channel it follows, and when it last looked.
 The dashboard binds to localhost by default and is intended for a single
 trusted user. Access gives control of agents and terminals on your machine.
 Read [SECURITY.md](SECURITY.md) before enabling remote access or sharing previews.
+
+## Native client
+
+`make client` runs the native client, which shows the bucket rail, the live session list, and GPU terminal panes connected to a controller. It also has a WASM browser build (`apps/client/build-web.sh`). See [the client README](apps/client/README.md) for native and browser setup.
 
 ## Learn more
 

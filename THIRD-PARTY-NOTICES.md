@@ -45,11 +45,13 @@ upstream projects' own published sources. `node-forge` is offered under
 **JetBrains Mono**, the terminal and interface typeface, is bundled into the
 web UI through `@fontsource-variable/jetbrains-mono` and is licensed under the
 SIL Open Font License 1.1. Its copyright and license text travel with the font
-files in that package.
+files in that package. The native client also bundles the variable interface font,
+with its license in `apps/client/terminal/fonts/OFL.txt`.
 
 **Inter**, the interface typeface of the Graphite and Studio themes, is bundled
 into the web UI through `@fontsource-variable/inter` under the same license and
-on the same terms.
+on the same terms. The native client bundles the same typeface with its license
+in `apps/client/fonts/LICENSE`.
 
 **Ghostty / libghostty-vt** provides the backend terminal model and browser
 terminal parser and input encoders under the MIT License. Its pinned revision

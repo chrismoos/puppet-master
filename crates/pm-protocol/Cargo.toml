@@ -8,7 +8,7 @@ license.workspace = true
 prost = { workspace = true }
 bytes = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+tokio = { version = "1", features = ["io-util"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

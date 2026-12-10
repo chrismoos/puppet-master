@@ -1,3 +1,5 @@
+import bundledThemes from "./builtinTerminalThemes.json";
+
 export const USER_TERMINAL_THEME_KEY = "terminal.theme";
 export const TERMINAL_THEME_KIND = "puppet-master-terminal-theme";
 export const TERMINAL_THEME_VERSION = 1;
@@ -60,35 +62,7 @@ export class ThemeParseError extends Error {
   }
 }
 
-export const BUILTIN_TERMINAL_THEME: TerminalTheme = {
-  kind: TERMINAL_THEME_KIND,
-  version: TERMINAL_THEME_VERSION,
-  name: "Puppet Master",
-  colors: {
-    foreground: "#c9ceda",
-    background: "#0b0e14",
-    cursor: "#ffb224",
-    cursorAccent: "#0b0e14",
-    selectionForeground: "#eef1f6",
-    selectionBackground: "#2b3548",
-    black: "#2e3436",
-    red: "#cc0000",
-    green: "#4e9a06",
-    yellow: "#c4a000",
-    blue: "#3465a4",
-    magenta: "#75507b",
-    cyan: "#06989a",
-    white: "#d3d7cf",
-    brightBlack: "#555753",
-    brightRed: "#ef2929",
-    brightGreen: "#8ae234",
-    brightYellow: "#fce94f",
-    brightBlue: "#729fcf",
-    brightMagenta: "#ad7fa8",
-    brightCyan: "#34e2e2",
-    brightWhite: "#eeeeec",
-  },
-};
+export const BUILTIN_TERMINAL_THEME: TerminalTheme = validateTerminalTheme(bundledThemes[0]);
 
 export function parseNativeTerminalTheme(input: string): ThemeImportResult {
   enforceImportSize(input);

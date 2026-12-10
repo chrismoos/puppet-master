@@ -45,7 +45,7 @@ export interface SessionHooks {
  * Drives the xterm.js WebView side of the RN/WebView contract: owns the
  * direct terminal WebSocket (PTY bytes never cross the RN bridge), applies
  * replay and live frames through the shared client-core pipeline, and
- * reports status and spike measurements back to the native shell.
+ * reports status and metrics back to the native shell.
  */
 export class TerminalViewSession {
   private viewerIdentity = createTerminalViewerIdentity();

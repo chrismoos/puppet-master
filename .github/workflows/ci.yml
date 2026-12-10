@@ -27,6 +27,24 @@ jobs:
       - run: cargo clippy --workspace --all-targets --features pm-daemon/testagent -- -D warnings
       - run: cargo nextest run --workspace --features pm-daemon/testagent --profile ci
 
+  # The native client is its own Cargo workspace. Its Linux build links GTK and
+  # WebKitGTK for page panes, and its renderer tests need a software GPU.
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        run: sh scripts/ci-rust.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/client
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev mesa-vulkan-drivers
+      - run: cargo fmt --manifest-path apps/client/Cargo.toml --all --check
+      - run: make client-test
+
   proto:
     runs-on: ubuntu-latest
     steps:

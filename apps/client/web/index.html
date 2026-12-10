@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Puppet Master</title>
+  <script>
+    // Opens in the background the client is about to draw, from the theme and
+    // appearance it saved, so the hand-off to the canvas does not flash.
+    (() => {
+      const BACKGROUNDS = {
+        midnight: ["#f2f4f7", "#0b0e14"],
+        graphite: ["#f4f5f6", "#101113"],
+        studio: ["#f5f4f1", "#19191c"],
+      };
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem("pm.client.appearance") || "{}");
+      } catch {}
+      const value = (key) => {
+        try {
+          return JSON.parse(saved[key]);
+        } catch {
+          return undefined;
+        }
+      };
+      const appearance = value("app.appearance");
+      const dark =
+        appearance === "dark" ||
+        (appearance !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+      const theme = value("app.theme") === "compact" ? "graphite" : value("app.theme");
+      const [light, night] = BACKGROUNDS[theme] || BACKGROUNDS.midnight;
+      document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.style.background = dark ? night : light;
+    })();
+  </script>
+  <style>
+    html {
+      color-scheme: light;
+      --text: #5b6474;
+      --track: rgba(91, 100, 116, 0.18);
+      --fill: #2f6fd6;
+      --error: #c0392b;
+    }
+    html.dark {
+      color-scheme: dark;
+      --text: #8a93a3;
+      --track: rgba(138, 147, 163, 0.2);
+      --fill: #5c9cf5;
+      --error: #ef7e7e;
+    }
+    html,
+    body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      color: var(--text);
+      font: 12px system-ui;
+    }
+    canvas {
+      outline: none;
+      touch-action: none;
+    }
+    #loading {
+      position: absolute;
+      inset: 0;
+    }
+    #loading img {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 264px;
+      height: 82px;
+      transform: translate(-50%, -50%);
+    }
+    html:not(.dark) #loading .dark,
+    html.dark #loading .light {
+      display: none;
+    }
+    #progress {
+      position: absolute;
+      left: 50%;
+      top: calc(50% + 65px);
+      width: 200px;
+      transform: translateX(-50%);
+      display: grid;
+      gap: 8px;
+      text-align: center;
+    }
+    #track {
+      height: 3px;
+      border-radius: 2px;
+      background: var(--track);
+      overflow: hidden;
+    }
+    #fill {
+      height: 100%;
+      width: 0;
+      background: var(--fill);
+      transition: width 120ms linear;
+    }
+    #track.unknown #fill {
+      width: 30%;
+      animation: sweep 1.2s ease-in-out infinite;
+    }
+    @keyframes sweep {
+      from {
+        transform: translateX(-100%);
+      }
+      to {
+        transform: translateX(340%);
+      }
+    }
+    #error {
+      position: absolute;
+      left: 50%;
+      top: calc(50% + 120px);
+      width: min(650px, calc(100% - 32px));
+      transform: translateX(-50%);
+      white-space: pre-wrap;
+      text-align: center;
+      color: var(--error);
+    }
+  </style>
+  <div id="loading">
+    <img class="light" alt="Puppet Master" src="../../../web/public/brand/puppet-master-lockup-color-light.svg" />
+    <img class="dark" alt="Puppet Master" src="../../../web/public/brand/puppet-master-lockup-color-dark.svg" />
+    <div id="progress" role="progressbar" aria-label="Loading Puppet Master">
+      <div id="track"><div id="fill"></div></div>
+      <span id="status">Loading…</span>
+    </div>
+    <span id="error"></span>
+  </div>
+  <script type="module" src="./entry.ts"></script>
+</html>

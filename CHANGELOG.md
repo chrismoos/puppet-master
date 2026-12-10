@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Desktop] Add macOS desktop client.
+
 - [Daemon] Agents are told to use the managed browser mainly for testing local services, and to ask before browsing public internet sites.
 
 ## 0.11.2 — 2026-12-03

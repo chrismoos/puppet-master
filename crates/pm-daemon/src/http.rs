@@ -458,6 +458,7 @@ fn dashboard_router(daemon: Arc<Daemon>) -> Router {
         .route("/api/buckets/{id}/worker", post(set_bucket_worker))
         .route("/api/sessions/{id}/layout", post(set_session_layout))
         .route("/api/sessions/{id}/panes", post(open_session_shell))
+        .route("/api/sessions/{id}/share-panes", post(open_session_share))
         .route(
             "/api/sessions/{id}/panes/{pane}/output",
             get(session_pane_output),
@@ -2302,6 +2303,36 @@ async fn open_session_shell(
     )
     .await
     {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => pane_error(error),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SharePane {
+    id: String,
+    base_rev: u64,
+    layout: serde_json::Value,
+    forward: u64,
+}
+
+async fn open_session_share(
+    State(daemon): State<Arc<Daemon>>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Json(body): Json<SharePane>,
+) -> Response {
+    if authed_user(&daemon, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match crate::panes::user_open_share(
+        &daemon,
+        id,
+        &body.id,
+        body.base_rev,
+        body.layout,
+        body.forward,
+    ) {
         Ok(value) => Json(value).into_response(),
         Err(error) => pane_error(error),
     }

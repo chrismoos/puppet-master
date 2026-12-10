@@ -634,11 +634,18 @@ function allTags() {
   return capture("git", ["tag", "--list", "v*"]).split("\n").filter((tag) => tag !== "");
 }
 
+const CLIENT_MANIFEST = "apps/client/Cargo.toml";
+const CLIENT_LOCK = "apps/client/Cargo.lock";
+
 function writeVersion(version) {
   const path = join(ROOT, "Cargo.toml");
   const manifest = readFileSync(path, "utf8");
   writeFileSync(path, manifest.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`));
   run("cargo", ["update", "--workspace", "--offline"], { capture: true });
+  // The native client is its own workspace that locks the root crates it uses by version.
+  run("cargo", ["update", "--workspace", "--offline", "--manifest-path", CLIENT_MANIFEST], {
+    capture: true,
+  });
 }
 
 // Comment-only proto edits carry no new capability, so only changed
@@ -1199,19 +1206,19 @@ function mergeBackToMaster(branch) {
     die(`${branch} did not merge into master. The release is published; merge ${branch} into master by hand.`);
   }
   const conflicted = capture("git", ["diff", "--name-only", "--diff-filter=U"]).split("\n").filter(Boolean);
-  if (conflicted.some((file) => !["Cargo.toml", "Cargo.lock", CHANGELOG].includes(file))) {
+  if (conflicted.some((file) => !["Cargo.toml", "Cargo.lock", CLIENT_LOCK, CHANGELOG].includes(file))) {
     run("git", ["merge", "--abort"], { capture: true });
     die(
       `${branch} does not merge cleanly into master (${conflicted.join(", ")}). ` +
         `The release is published; merge ${branch} into master by hand.`,
     );
   }
-  if (conflicted.includes("Cargo.toml") || conflicted.includes("Cargo.lock")) {
+  if (["Cargo.toml", "Cargo.lock", CLIENT_LOCK].some((file) => conflicted.includes(file))) {
     const ours = capture("git", ["show", "master:Cargo.toml"]).match(/^version\s*=\s*"([^"]+)"/m)?.[1];
     if (!ours || !version) die("cannot read the versions being merged");
-    run("git", ["checkout", "--ours", "Cargo.toml", "Cargo.lock"], { capture: true });
+    run("git", ["checkout", "--ours", "Cargo.toml", "Cargo.lock", CLIENT_LOCK], { capture: true });
     writeVersion(compareVersions(ours, version) >= 0 ? ours : version);
-    run("git", ["add", "Cargo.toml", "Cargo.lock"]);
+    run("git", ["add", "Cargo.toml", "Cargo.lock", CLIENT_LOCK]);
   }
   if (masterChangelog !== null && releaseChangelog !== null && version) {
     writeFileSync(join(ROOT, CHANGELOG), changelogAfterMerge(masterChangelog, releaseChangelog, version));
@@ -1297,7 +1304,7 @@ function rollback({ bumped: wasBumped, committed: wasCommitted }) {
     if (wasCommitted) {
       run("git", ["reset", "--hard", "HEAD~1"], { capture: true });
     } else {
-      run("git", ["checkout", "--", "Cargo.toml", "Cargo.lock", CHANGELOG], { capture: true });
+      run("git", ["checkout", "--", "Cargo.toml", "Cargo.lock", CLIENT_LOCK, CHANGELOG], { capture: true });
     }
   }
   if (returnTo !== null && currentBranch() !== returnTo) {

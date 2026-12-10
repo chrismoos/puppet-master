@@ -3,7 +3,6 @@ import type { GhosttyTheme } from "./ghostty/core";
 import { GhosttyTerminalAdapter } from "./ghostty/terminalAdapter";
 import { ghosttyColorToCss } from "./ghostty/terminalAdapter";
 import { measureGhosttyCell, terminalGridSize } from "./ghostty/renderer";
-import { CONTENT_PADDING } from "./ghostty/surface";
 import type { PmClient, PtyHandle } from "@puppet-master/client-core/ws/client";
 import type { PtyFrame, TerminalSize, TerminalHistoryCursor } from "@puppet-master/client-core/ws/pty";
 import { terminalEvictionPriority } from "@puppet-master/client-core/ws/terminalCache";
@@ -133,7 +132,6 @@ export class TerminalStage {
   private root: HTMLDivElement;
   private layers = new Map<string, Layer>();
   private observer: ResizeObserver;
-  private nativeTerminals = false;
   private resizeFrame = 0;
   private visibleId: string | null = null;
   private visibilityDispose: (() => void) | null = null;
@@ -164,7 +162,7 @@ export class TerminalStage {
   }
 
   preloadSessions(terminals: WarmTerminal[]): void {
-    if (!this.nativeTerminals) this.warmCache.update(terminals);
+    this.warmCache.update(terminals);
   }
 
   selectSession(id: string): void { this.warmCache.select(id); }
@@ -292,37 +290,15 @@ export class TerminalStage {
     this.parkHiddenLayers();
   }
 
-  /** Set when the desktop app draws terminals natively. Layers still
-   * measure and lay out, but never open a socket: the native terminal holds
-   * the only one. */
-  setNativeTerminals(native: boolean): void {
-    this.nativeTerminals = native;
-  }
-
   /** Only the selected host can supply the terminal's authoritative geometry. */
   prepare(sessionId: bigint): void {
     const key = `s:${sessionId}`;
-    if (!this.root.isConnected || this.layers.has(key) || this.nativeTerminals) return;
+    if (!this.root.isConnected || this.layers.has(key)) return;
     this.createLayer(sessionId, false);
   }
 
   disposeTerminal(terminalId: bigint): void {
     this.disposeLayer(`t:${terminalId}`);
-  }
-
-  /** The shown terminal's cell size, font size and inset in CSS pixels, so a
-   * native view can draw the same grid. `null` until it has measured. */
-  visibleCellLayout(): { cellWidth: number; cellHeight: number; fontSize: number; padding: number } | null {
-    const layer = this.visibleId ? this.layers.get(this.visibleId) : undefined;
-    const cell = layer?.term.cellMetrics;
-    const fontSize = layer?.term.fontPx;
-    if (!cell || !fontSize) return null;
-    return { cellWidth: cell.width, cellHeight: cell.height, fontSize, padding: CONTENT_PADDING };
-  }
-
-  /** Opens a link clicked in a session's natively drawn terminal. */
-  openLink(sessionId: string, href: string): void {
-    activateTerminalLink(this.client.getState, { kind: "session", id: sessionId }, href, () => {});
   }
 
   /** True when the program in a terminal takes mouse clicks itself. Layer
@@ -972,7 +948,7 @@ export class TerminalStage {
 
   private tryBindLayerSocket(layer: Layer): boolean {
     if (layer.handle) return true;
-    if (this.nativeTerminals || this.visibleId !== layer.key) return false;
+    if (this.visibleId !== layer.key) return false;
     const measured = measureFit(layer.term);
     if (!measured || !isRealPaneFit(layer.el.clientWidth, measured.cols)) return false;
     applyMeasuredFit(layer.term, measured, false);
@@ -1217,12 +1193,6 @@ export class TerminalStage {
     layer.term.dispose();
     layer.el.remove();
     if (this.visibleId === key) this.visibleId = null;
-  }
-
-  /** Records the program running in a shell drawn natively, as its own
-   * terminal reports it. */
-  reportTerminalCommand(terminalId: bigint, command: string): void {
-    this.updateTerminalCommand(terminalId, command);
   }
 
   private updateTerminalCommand(terminalId: bigint, command: string): void {

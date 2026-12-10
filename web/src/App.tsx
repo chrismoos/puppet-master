@@ -120,8 +120,6 @@ import { ApprovalsButton, ApprovalsPage } from "./views/ApprovalsPage";
 import { usePendingApprovals } from "./state/pendingApprovals";
 import { approvalRoutePath } from "@puppet-master/client-core/router";
 import { removeWorkspaceFromTabs, WorkspaceTabs } from "./views/WorkspaceTabs";
-import { nativeBridge, nativeTerminalsAvailable } from "./native";
-import { nativeThemeOf } from "./nativeTerminal";
 import { AlertStack, alertLinkFrom, pageIsWatched, type InAppAlert } from "./views/AlertStack";
 
 /** Saved workspaces stay reachable by their URLs while the tab bar is hidden. */
@@ -253,16 +251,8 @@ function ConnectedApp({
   const stageRef = useRef<TerminalStage | null>(null);
   if (!review && !stageRef.current) {
     stageRef.current = new TerminalStage(client, themeController);
-    stageRef.current.setNativeTerminals(nativeTerminalsAvailable());
   }
   const stage = stageRef.current;
-  useEffect(() => {
-    const native = nativeBridge()?.terminal;
-    if (!native || !nativeTerminalsAvailable()) return;
-    return themeController.register({
-      setTheme: (theme) => void native.theme(nativeThemeOf(theme)).catch(() => {}),
-    });
-  }, [themeController]);
 
   const notifierRef = useRef<Notifier | null>(null);
   if (!review) notifierRef.current ??= new Notifier();
@@ -646,15 +636,6 @@ function Shell({
       return kept.length === current.length ? current : kept;
     });
   }, [shownSessionId, state.sessions]);
-
-  // The desktop app's Dock badge counts the sessions waiting on you.
-  const waitingOnYou = useMemo(
-    () => [...state.sessions.values()].filter((session) => session.state === SessionState.NEEDS_INPUT).length,
-    [state.sessions],
-  );
-  useEffect(() => {
-    void nativeBridge()?.setBadge(waitingOnYou).catch(() => {});
-  }, [waitingOnYou]);
 
   // The daemon decides what is worth an alert; this only renders it.
   useEffect(() => {

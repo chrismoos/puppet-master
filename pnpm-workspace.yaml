@@ -2,6 +2,7 @@ packages:
   - web
   - packages/*
   - apps/*
+  - "!apps/client"
 
 # React Native and Expo resolve native module paths by walking node_modules on
 # disk, so the tree has to stay flat for autolinking, the generated Podfile and

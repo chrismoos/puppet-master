@@ -8358,13 +8358,17 @@ impl Storage {
             )?
             .query_map([], row_to_briefing)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let reviews = conn
+        let mut reviews = conn
             .prepare(&format!(
                 "{} WHERE state = 'open' ORDER BY id",
                 crate::review_store::REVIEW_SELECT
             ))?
             .query_map([], crate::review_store::row_to_review)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        for review in &mut reviews {
+            crate::review_store::fill_counts(&conn, review)?;
+            crate::review_store::fill_thread_latest(&conn, review)?;
+        }
         let plans = crate::plan_store::plans_from_conn(&conn, None, false)?;
         Ok(Snapshot {
             review_viewer_states: Vec::new(),

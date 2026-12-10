@@ -33,7 +33,7 @@ PUSHGW_PLATFORM ?=
 CONTAINER_RUNTIME ?= docker
 GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
 
-.PHONY: help build web rust run dev desktop-dev desktop-build ios-run ios-build ios-device ios-reset ios-testflight ios-bump ios-version ios-testflight-test ios-doctor ios-prebuild ios-bundle ios-icon ios-clean test rust-test web-test publish promote publish-test install-test e2e-worker e2e-integration e2e-terminal-heavy e2e-performance browser-e2e e2e-contract-test e2e-source-check controller-fixture controller-fixture-test controller-fixture-live-test check fmt fmt-check clippy lint proto clean sandbox-image pushgw-image linux-x86_64 sandbox-container-test sandbox-incus-test licenses licenses-check
+.PHONY: help build web rust run dev client client-dmg client-test ios-run ios-build ios-device ios-reset ios-testflight ios-bump ios-version ios-testflight-test ios-doctor ios-prebuild ios-bundle ios-icon ios-clean test rust-test web-test publish promote publish-test install-test e2e-worker e2e-integration e2e-terminal-heavy e2e-performance browser-e2e e2e-contract-test e2e-source-check controller-fixture controller-fixture-test controller-fixture-live-test check fmt fmt-check clippy lint proto clean sandbox-image pushgw-image linux-x86_64 sandbox-container-test sandbox-incus-test licenses licenses-check
 
 help: ## Show this help.
 	@grep -hE '^[a-z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sort | \
@@ -57,13 +57,11 @@ run: build ## Build everything and run the daemon (release) with the web UI.
 dev: node_modules ## Frontend dev server (hot reload); needs a daemon running separately.
 	$(PNPM) -F puppet-master-web run dev
 
-# The desktop app is its own Cargo workspace under apps/desktop and needs the
-# Tauri CLI (`cargo install tauri-cli --version "^2" --locked`).
-desktop-dev: ## Run the macOS desktop app from source.
-	cd apps/desktop/src-tauri && $(CARGO) tauri dev
+client: ## Run the native client from source.
+	./apps/client/run.sh
 
-desktop-build: ## Build the macOS desktop app bundle and disk image.
-	cd apps/desktop/src-tauri && $(CARGO) tauri build
+client-dmg: ## Build the native client's notarized disk image (Apple Silicon Mac, Developer ID).
+	./apps/client/release-macos.sh
 
 # The iOS app is built from a generated Xcode project and a generated
 # WebView bundle, so its targets live in apps/mobile/Makefile where those
@@ -115,13 +113,18 @@ ios-clean: ## Remove the generated iOS project and build output.
 test rust-test web-test e2e-worker e2e-integration e2e-terminal-heavy e2e-performance browser-e2e: \
 	export CODEX_HOME = $(abspath $(CARGO_TARGET_DIR))/test-agent-home/codex
 
-test: rust-test web-test ## Run the full test suite (Rust + web).
+test: rust-test web-test client-test ## Run the full test suite (Rust, web and the native client).
 
 rust-test: ## Run the Rust test suite (optimized, non-LTO, via nextest).
 	$(CARGO) nextest run --cargo-profile e2e --no-fail-fast --workspace --features pm-daemon/testagent
 
 browser-test: ## Test real managed browsing, isolated contexts, streaming, and idle cleanup.
 	CARGO="$(CARGO)" node scripts/browser-runtime-test.mjs
+
+client-test: ## Run the native client's Rust, script and signing-identity tests.
+	$(CARGO) test --release --locked --manifest-path apps/client/Cargo.toml --workspace
+	node --test apps/client/*.test.js
+	sh apps/client/signing-identity-test.sh
 
 web-test: node_modules ## Run the shared client-core, web, and mobile test suites.
 	$(PNPM) -F @puppet-master/client-core run test

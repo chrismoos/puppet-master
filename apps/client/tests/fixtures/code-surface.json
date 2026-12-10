@@ -1,0 +1,134 @@
+[
+  {
+    "name": "Puppet Master",
+    "background": "#0b0e14",
+    "foreground": "#c9ceda",
+    "gutter": "#6a6e77",
+    "hunk": "#878b95",
+    "line": "#31343c",
+    "rowHover": "#181b22",
+    "addBackground": "#162412",
+    "addHoverBackground": "#203b10",
+    "delBackground": "#2a0c11",
+    "delHoverBackground": "#490a0e",
+    "tokens": {
+      "comment": "#6c6f6e",
+      "keyword": "#ad7fa8",
+      "string": "#8ae234",
+      "number": "#34e2e2",
+      "title": "#729fcf",
+      "type": "#fce94f",
+      "meta": "#ef2929"
+    }
+  },
+  {
+    "name": "Dracula",
+    "background": "#282a36",
+    "foreground": "#f8f8f2",
+    "gutter": "#909194",
+    "hunk": "#afb0b0",
+    "line": "#52535c",
+    "rowHover": "#373843",
+    "addBackground": "#2e4b41",
+    "addHoverBackground": "#356d4c",
+    "delBackground": "#4a313b",
+    "delHoverBackground": "#6d3840",
+    "tokens": {
+      "comment": "#8894b8",
+      "keyword": "#ff92df",
+      "string": "#69ff94",
+      "number": "#a4ffff",
+      "title": "#d6acff",
+      "type": "#ffffa5",
+      "meta": "#ff6e6e"
+    }
+  },
+  {
+    "name": "Gruvbox Dark",
+    "background": "#282828",
+    "foreground": "#ebdbb2",
+    "gutter": "#8a826d",
+    "hunk": "#a79c82",
+    "line": "#4f4c44",
+    "rowHover": "#363532",
+    "addBackground": "#3a3a26",
+    "addHoverBackground": "#4c4c24",
+    "delBackground": "#422726",
+    "delHoverBackground": "#5c2724",
+    "tokens": {
+      "comment": "#928374",
+      "keyword": "#d3869b",
+      "string": "#b8bb26",
+      "number": "#8ec07c",
+      "title": "#83a598",
+      "type": "#fabd2f",
+      "meta": "#fb4934"
+    }
+  },
+  {
+    "name": "Nord",
+    "background": "#2e3440",
+    "foreground": "#d8dee9",
+    "gutter": "#9096a2",
+    "hunk": "#9da3ae",
+    "line": "#505662",
+    "rowHover": "#3a404c",
+    "addBackground": "#414a4c",
+    "addHoverBackground": "#536058",
+    "delBackground": "#453b47",
+    "delHoverBackground": "#5c424d",
+    "tokens": {
+      "comment": "#929aaa",
+      "keyword": "#b48ead",
+      "string": "#a3be8c",
+      "number": "#8fbcbb",
+      "title": "#81a1c1",
+      "type": "#ebcb8b",
+      "meta": "#c78790"
+    }
+  },
+  {
+    "name": "Solarized Dark",
+    "background": "#002b36",
+    "foreground": "#839496",
+    "gutter": "#637a7e",
+    "hunk": "#61787d",
+    "line": "#1a4049",
+    "rowHover": "#09323d",
+    "addBackground": "#073133",
+    "addHoverBackground": "#0d3631",
+    "delBackground": "#232c35",
+    "delHoverBackground": "#462d34",
+    "tokens": {
+      "comment": "#647d81",
+      "keyword": "#6c71c4",
+      "string": "#859900",
+      "number": "#93a1a1",
+      "title": "#839496",
+      "type": "#657b83",
+      "meta": "#cb4b16"
+    }
+  },
+  {
+    "name": "Solarized Light",
+    "background": "#fdf6e3",
+    "foreground": "#586e75",
+    "gutter": "#79898b",
+    "hunk": "#78888a",
+    "line": "#dcdbcd",
+    "rowHover": "#f1ecdb",
+    "addBackground": "#f1edcc",
+    "addHoverBackground": "#e5e3b6",
+    "delBackground": "#fbe8d6",
+    "delHoverBackground": "#f8dbca",
+    "tokens": {
+      "comment": "#002b36",
+      "keyword": "#6c71c4",
+      "string": "#586e75",
+      "number": "#36948f",
+      "title": "#268bd2",
+      "type": "#657b83",
+      "meta": "#cb4b16"
+    }
+  }
+]

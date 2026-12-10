@@ -100,8 +100,7 @@ function fitTerminal(): boolean {
   return true;
 }
 
-// Renderer policy is decided from physical-device measurements later in the
-// spike; try WebGL and fall back to the DOM renderer where it is unavailable.
+// Prefers WebGL and falls back to the DOM renderer where it is unavailable.
 let renderer: "webgl" | "dom" = "dom";
 try {
   const webgl = new WebglAddon();

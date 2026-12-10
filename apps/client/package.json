@@ -1,0 +1,12 @@
+{
+  "name": "pm-client-browser",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:web": "./build-web.sh",
+    "serve:web": "vite preview --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "vite": "8.1.4"
+  }
+}

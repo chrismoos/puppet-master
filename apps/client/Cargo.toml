@@ -1,0 +1,83 @@
+[package]
+name = "pm-client"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+members = ["terminal"]
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "advanced", "lazy", "fira-sans", "webgl", "svg", "markdown", "image-without-codecs", "web-colors", "crisp"] }
+iced_runtime = "0.14.0"
+pm-native-terminal = { path = "terminal" }
+pm-protocol = { path = "../../crates/pm-protocol" }
+base64 = "0.22"
+pulldown-cmark = { version = "0.12.2", default-features = false }
+futures = "0.3"
+prost = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+rand = "0.8"
+chrono = { version = "0.4", features = ["wasmbind"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
+unicode-linebreak = "0.1.5"
+
+[profile.dev]
+debug = 0
+[profile.release]
+debug = 0
+lto = false
+
+# The browser build downloads the binary, so it trades build time for size.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "tokio"] }
+resvg = "0.45.1"
+iced = { version = "0.14.0", default-features = false, features = ["tokio", "x11", "wayland", "sysinfo"] }
+reqwest = { version = "0.12", features = ["json", "cookies", "native-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+wry = { version = "0.57.2", default-features = false }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSData", "NSDictionary", "NSError", "NSString", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSEvent", "NSResponder", "NSView", "NSWindow", "NSGraphics", "objc2-quartz-core"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAShapeLayer", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGPath", "CGGeometry"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
+png = "0.17"
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4.19"
+gtk = "0.18"
+wry = "0.57.2"
+webkit2gtk = { version = "2.0", features = ["v2_38"] }
+cairo-rs = "0.18"
+x11-dl = "2.21"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+serde-wasm-bindgen = "0.6"
+gloo-timers = { version = "0.3", features = ["futures"] }
+tokio = { version = "1", features = ["sync", "macros"] }
+getrandom = { version = "0.2", features = ["js"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Navigator", "Storage", "Location", "History", "UrlSearchParams", "console", "WebSocket", "BinaryType", "MessageEvent", "Event", "CloseEvent"] }

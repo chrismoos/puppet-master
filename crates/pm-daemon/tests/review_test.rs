@@ -98,6 +98,50 @@ async fn opening_a_review_resolves_the_range_and_snapshots_immediately() {
 }
 
 #[tokio::test]
+async fn a_subscription_snapshot_describes_the_existing_threads_on_open_reviews() {
+    let (env, root) = repo_env();
+    let session = spawn_test_session(&env, "p");
+    write(&root, "src/lib.rs", "one\nTWO\nthree\nfour\n");
+    let review = env
+        .daemon
+        .open_review(session, &ctx(&root), false)
+        .await
+        .unwrap();
+    let thread = env
+        .daemon
+        .add_review_comment(&pm_daemon::review::NewComment {
+            review_id: review.id,
+            path: "src/lib.rs".into(),
+            line: 2,
+            side: ReviewSide::Right,
+            excerpt: "TWO".into(),
+            body: "Why uppercase?".into(),
+            send: false,
+            anchor_snapshot_id: None,
+            choice: None,
+        })
+        .await
+        .unwrap();
+    let detail = env.daemon.review_detail(review.id, 1).await.unwrap();
+    let message = detail
+        .threads
+        .iter()
+        .find(|item| item.id == thread)
+        .unwrap()
+        .messages[0]
+        .id;
+
+    let (snapshot, _) = env.daemon.subscribe();
+    let summary = snapshot
+        .reviews
+        .iter()
+        .find(|item| item.id == review.id)
+        .unwrap();
+    assert_eq!(summary.draft_count, 1);
+    assert_eq!(summary.thread_latest_message.get(&thread), Some(&message));
+}
+
+#[tokio::test]
 async fn reopening_the_same_range_attaches_rather_than_duplicating() {
     let (env, root) = repo_env();
     let session = spawn_test_session(&env, "p");

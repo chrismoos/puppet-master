@@ -84,6 +84,9 @@ pub struct Pane {
     pub page_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_forward: Option<u64>,
+    /// A share the user opened in this pane, which outlives the pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_share: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_stream: Option<String>,
     pub version: u64,
@@ -251,9 +254,13 @@ impl Panes {
                         stream: pane.browser_stream.clone()?,
                     });
                 }
-                (pane.page_token.as_deref() == Some(token)).then(|| match pane.page_forward {
-                    Some(forward) => PageTarget::Forward(forward),
-                    None => PageTarget::Dir(*session_id, pane.page_dir.clone().unwrap_or_default()),
+                (pane.page_token.as_deref() == Some(token)).then(|| {
+                    match pane.page_forward.or(pane.page_share) {
+                        Some(forward) => PageTarget::Forward(forward),
+                        None => {
+                            PageTarget::Dir(*session_id, pane.page_dir.clone().unwrap_or_default())
+                        }
+                    }
                 })
             })
         })
@@ -282,6 +289,7 @@ fn record(session_id: u64, layout: &Layout) -> LayoutRecord {
                 pane.remove("launch");
                 pane.remove("env");
                 pane.remove("page_forward");
+                pane.remove("page_share");
                 pane.remove("browser_stream");
             }
         }
@@ -770,6 +778,7 @@ pub async fn call_tool(
                 page_dir: None,
                 page_port: None,
                 page_forward: None,
+                page_share: None,
                 browser_stream: None,
                 version: 0,
                 user_input: command.is_none(),
@@ -868,6 +877,7 @@ pub async fn call_tool(
                         page_dir: (!dir.is_empty() && port.is_none()).then(|| dir.clone()),
                         page_port: port,
                         page_forward: forward,
+                        page_share: None,
                         browser_stream: None,
                         version: 0,
                         user_input: true,
@@ -1389,6 +1399,7 @@ pub async fn user_open_shell(
         page_dir: None,
         page_port: None,
         page_forward: None,
+        page_share: None,
         browser_stream: None,
         version: 0,
         user_input: true,
@@ -1397,41 +1408,8 @@ pub async fn user_open_shell(
         exit_code: None,
         user_opened: true,
     };
-    let placed = daemon.panes.update(daemon.storage(), session_id, |layout| {
-        let mut panes = layout.panes.clone();
-        panes.insert(id.to_string(), pane.clone());
-        let root = if tab.is_some() { TAB_PANE } else { AGENT_PANE };
-        let current = match tab {
-            Some(tab) => layout
-                .tabs
-                .get(tab)
-                .cloned()
-                .unwrap_or_else(|| json!({ "pane": TAB_PANE })),
-            None => layout.tree.clone(),
-        };
-        let fits = layout.rev == base_rev
-            && validate_rooted(&tree, &panes, root).is_ok_and(|leaves| {
-                leaves.iter().any(|leaf| leaf == id)
-                    && leaves.iter().all(|leaf| {
-                        leaf == root || leaf == id || layout.tab_of(leaf).as_deref() == tab
-                    })
-            });
-        let next = if fits {
-            tree.clone()
-        } else {
-            place_rooted(&current, id, root)
-        };
-        match tab {
-            Some(tab) => {
-                layout.tabs.insert(tab.to_string(), next);
-            }
-            None => layout.tree = next,
-        }
-        layout.panes = panes;
-        Ok(())
-    });
-    let (layout, ()) = match placed {
-        Ok(placed) => placed,
+    let layout = match place_user_pane(daemon, session_id, base_rev, &tree, tab, pane) {
+        Ok(layout) => layout,
         Err(error) => {
             let _ = daemon.close_terminal(terminal_id);
             return Err(error);
@@ -1439,6 +1417,121 @@ pub async fn user_open_shell(
     };
     publish(daemon, session_id, &layout);
     spawn_watcher(daemon.clone(), session_id, id.to_string());
+    Ok(json!({ "ok": true, "id": id, "rev": layout.rev }))
+}
+
+/// Adds a pane the user opened, keeping the client's arrangement when it
+/// still matches the layout revision and only adds this pane, and placing
+/// the pane automatically otherwise.
+fn place_user_pane(
+    daemon: &Daemon,
+    session_id: u64,
+    base_rev: u64,
+    tree: &Value,
+    tab: Option<&str>,
+    pane: Pane,
+) -> Result<Layout, String> {
+    let id = pane.id.clone();
+    let id = id.as_str();
+    let (layout, ()) = daemon
+        .panes
+        .update(daemon.storage(), session_id, |layout| {
+            let mut panes = layout.panes.clone();
+            panes.insert(id.to_string(), pane.clone());
+            let root = if tab.is_some() { TAB_PANE } else { AGENT_PANE };
+            let current = match tab {
+                Some(tab) => layout
+                    .tabs
+                    .get(tab)
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "pane": TAB_PANE })),
+                None => layout.tree.clone(),
+            };
+            let fits = layout.rev == base_rev
+                && validate_rooted(tree, &panes, root).is_ok_and(|leaves| {
+                    leaves.iter().any(|leaf| leaf == id)
+                        && leaves.iter().all(|leaf| {
+                            leaf == root || leaf == id || layout.tab_of(leaf).as_deref() == tab
+                        })
+                });
+            let next = if fits {
+                tree.clone()
+            } else {
+                place_rooted(&current, id, root)
+            };
+            match tab {
+                Some(tab) => {
+                    layout.tabs.insert(tab.to_string(), next);
+                }
+                None => layout.tree = next,
+            }
+            layout.panes = panes;
+            Ok(())
+        })?;
+    Ok(layout)
+}
+
+/// Opens one of the session's shares in a page pane. The share stays open
+/// when the pane closes.
+pub fn user_open_share(
+    daemon: &Arc<Daemon>,
+    session_id: u64,
+    id: &str,
+    base_rev: u64,
+    tree: Value,
+    forward_id: u64,
+) -> Result<Value, String> {
+    let forward = daemon
+        .storage()
+        .session_forward(forward_id)
+        .ok()
+        .filter(|forward| forward.session_id == session_id)
+        .ok_or("that share is not open in this session")?;
+    if !crate::forward_proxy::is_http_scheme(&forward.scheme) {
+        return Err("only a web share can open in a pane".into());
+    }
+    let id = id.trim();
+    if id.is_empty() || id == AGENT_PANE {
+        return Err("a share pane needs an id other than \"agent\"".into());
+    }
+    {
+        let current = daemon.panes.get(session_id);
+        if current.panes.contains_key(id) {
+            return Err(format!("a pane named {id:?} already exists"));
+        }
+        if current.panes.len() >= MAX_PANES {
+            return Err(format!("at most {MAX_PANES} panes; close one first"));
+        }
+    }
+    let title = [&forward.label, &forward.source_path]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .cloned()
+        .unwrap_or_else(|| format!("port {}", forward.worker_port));
+    let pane = Pane {
+        id: id.to_string(),
+        kind: "page".into(),
+        title,
+        terminal_id: None,
+        command: None,
+        launch: None,
+        cwd: None,
+        env: BTreeMap::new(),
+        page_token: Some(new_token()),
+        page_dir: None,
+        page_port: None,
+        page_forward: None,
+        page_share: Some(forward.id),
+        browser_stream: None,
+        version: 0,
+        user_input: true,
+        collapsed: false,
+        titled: true,
+        exit_code: None,
+        user_opened: true,
+    };
+    let layout = place_user_pane(daemon, session_id, base_rev, &tree, None, pane)?;
+    publish(daemon, session_id, &layout);
     Ok(json!({ "ok": true, "id": id, "rev": layout.rev }))
 }
 
@@ -1632,6 +1725,7 @@ pub async fn show_browser(
                 page_dir: None,
                 page_port: Some(port),
                 page_forward: None,
+                page_share: None,
                 browser_stream: Some(stream.to_string()),
                 version: same_stream
                     .map(|pane| pane.version)
@@ -1716,6 +1810,7 @@ mod tests {
             page_dir: None,
             page_port: None,
             page_forward: Some(3),
+            page_share: None,
             browser_stream: None,
             version: 0,
             user_input: false,
@@ -1951,6 +2046,105 @@ mod tests {
         storage.save_session_layout(session, 2, "{}").unwrap();
         assert!(panes.update(&storage, session, |_| Ok(())).is_err());
         assert_eq!(panes.get(session).rev, 1);
+    }
+
+    fn test_daemon() -> (Arc<Daemon>, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::daemon::DaemonConfig {
+            stale_turn_quiet_ms: None,
+            hook_silence_grace_ms: None,
+            forward: Default::default(),
+            db_path: None,
+            socket_path: tmp.path().join("unused.sock"),
+            http_addr: None,
+            http_tls: None,
+            worker_addr: None,
+            public_url: None,
+            scrollback_dir: tmp.path().join("sb"),
+            registry: pm_adapters::AdapterRegistry::empty(),
+            local_worker_enabled: true,
+            release_channel: None,
+        };
+        (Arc::new(Daemon::new(config).unwrap().0), tmp)
+    }
+
+    fn session_in(daemon: &Daemon, bucket: &str) -> u64 {
+        let storage = daemon.storage();
+        let bucket = storage.create_bucket(bucket).unwrap();
+        let project = storage
+            .create_project(bucket.id, "project", "/fixture/shares")
+            .unwrap();
+        storage
+            .create_session(
+                project.id,
+                AgentKind::ClaudeCode,
+                "task",
+                "prompt",
+                PermissionMode::Default,
+                0,
+                true,
+                false,
+                None,
+                crate::storage::now_unix_ms(),
+            )
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn a_share_opens_where_the_user_put_it_and_outlives_its_pane() {
+        let (daemon, _tmp) = test_daemon();
+        let session = session_in(&daemon, "mine");
+        let forward = daemon
+            .storage()
+            .create_session_forward(session, 5173, 0, "docs", "docs", "http", 1)
+            .unwrap();
+        let below = json!({ "column": [{ "pane": "agent" }, { "pane": "share-1" }] });
+        let opened =
+            user_open_share(&daemon, session, "share-1", 0, below.clone(), forward.id).unwrap();
+        assert_eq!(opened["id"], "share-1");
+        let layout = daemon.panes.get(session);
+        assert_eq!(layout.tree, below);
+        let pane = &layout.panes["share-1"];
+        assert_eq!((pane.kind.as_str(), pane.title.as_str()), ("page", "docs"));
+        assert!(matches!(
+            page_target(&daemon, pane.page_token.as_deref().unwrap()),
+            Some(PageTarget::Forward(id)) if id == forward.id
+        ));
+        assert!(!record(session, &layout).json.contains("page_share"));
+
+        user_pane_action(&daemon, session, "share-1", "stop")
+            .await
+            .unwrap();
+        assert!(!daemon.panes.get(session).panes.contains_key("share-1"));
+        assert!(daemon.storage().session_forward(forward.id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn only_a_web_share_of_the_same_session_opens_in_a_pane() {
+        let (daemon, _tmp) = test_daemon();
+        let session = session_in(&daemon, "mine");
+        let other = session_in(&daemon, "theirs");
+        let tree = json!({ "row": [{ "pane": "agent" }, { "pane": "share-1" }] });
+        let elsewhere = daemon
+            .storage()
+            .create_session_forward(other, 5173, 0, "theirs", "", "http", 1)
+            .unwrap();
+        assert!(
+            user_open_share(&daemon, session, "share-1", 0, tree.clone(), elsewhere.id)
+                .unwrap_err()
+                .contains("not open in this session")
+        );
+        let raw = daemon
+            .storage()
+            .create_session_forward(session, 5432, 0, "db", "", "tcp", 1)
+            .unwrap();
+        assert!(
+            user_open_share(&daemon, session, "share-1", 0, tree, raw.id)
+                .unwrap_err()
+                .contains("web share")
+        );
+        assert!(daemon.panes.get(session).panes.is_empty());
     }
 
     #[test]
