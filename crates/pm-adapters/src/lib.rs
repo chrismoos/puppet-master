@@ -912,12 +912,29 @@ pub struct CodexAdapter;
 
 const CODEX_INTERRUPT_HOOK_TIMEOUT_SECONDS: u64 = 3;
 
+/// Prefix of the profile files the adapter writes into Codex's home.
+const CODEX_PROFILE_PREFIX: &str = "pm-";
+
+/// Suffix Codex appends to a `--profile` name to find its file.
+const CODEX_PROFILE_SUFFIX: &str = ".config.toml";
+
+/// Age past which a session profile is swept. Every spawn and resume
+/// rewrites its own profile, so only a session still running from before
+/// this window could need one that is removed.
+const CODEX_PROFILE_RETENTION: std::time::Duration =
+    std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
 /// Codex's lifecycle hooks share Claude's schema and payload shape
 /// (session_id, transcript_path, hook_event_name), so the same
-/// `pm _hook` receiver serves both. Hooks are injected as inline TOML
-/// config overrides rather than a settings file.
+/// `pm _hook` receiver serves both.
+///
+/// The session's settings travel as a profile file in Codex's home,
+/// selected with `--profile`, rather than as `-c` overrides. Codex 0.176
+/// deprecates `-c` and refuses to start on a key it does not know, where a
+/// profile file tolerates one. The file also keeps the compiled
+/// instructions out of argv, which any user on the host can read.
 impl CodexAdapter {
-    fn hook_override(pm_exe: &std::path::Path, event: &str, kind: &str) -> String {
+    fn hook_setting(pm_exe: &std::path::Path, event: &str, kind: &str) -> String {
         let timeout = if event == "Interrupt" {
             format!(",timeout={CODEX_INTERRUPT_HOOK_TIMEOUT_SECONDS}")
         } else {
@@ -929,10 +946,10 @@ impl CodexAdapter {
         )
     }
 
-    fn config_args(&self, ctx: &SpawnCtx) -> Result<Vec<String>, AdapterError> {
+    /// The session's settings, one top-level TOML line each.
+    fn profile_lines(ctx: &SpawnCtx) -> Result<Vec<String>, AdapterError> {
         let pm_exe = &ctx.integration.pm_exe;
         let mut config = Vec::new();
-        trust_project_dir(&ctx.cwd)?;
         if let Some(mcp_url) = &ctx.integration.mcp_url {
             config.push(format!(
                 "mcp_servers.{MCP_SERVER_NAME}.url={}",
@@ -947,43 +964,41 @@ impl CodexAdapter {
             config.push(format!(
                 "mcp_servers.{MCP_SERVER_NAME}.default_tools_approval_mode=\"approve\""
             ));
-            // Codex hooks cannot inject context, so carry the reporting
-            // brief as a developer instruction — it adds to the session's
-            // instructions every turn rather than sitting once at the tail
-            // of the prompt, which the model attends to far less reliably.
         }
+        // Codex hooks cannot inject context, so the reporting brief is a
+        // developer instruction, which Codex applies on every turn.
         if let Some(path) = write_instruction_file(ctx)? {
             let markdown = std::fs::read_to_string(path)?;
             config.push(format!("developer_instructions={}", toml_string(&markdown)));
         }
-        config.push(Self::hook_override(pm_exe, "SessionStart", "session-start"));
-        config.push(Self::hook_override(pm_exe, "Stop", "turn-ended"));
-        config.push(Self::hook_override(pm_exe, "Interrupt", "turn-failed"));
-        config.push(Self::hook_override(pm_exe, "Notification", "needs-input"));
-        config.push(Self::hook_override(
+        config.push(Self::hook_setting(pm_exe, "SessionStart", "session-start"));
+        config.push(Self::hook_setting(pm_exe, "Stop", "turn-ended"));
+        config.push(Self::hook_setting(pm_exe, "Interrupt", "turn-failed"));
+        config.push(Self::hook_setting(
             pm_exe,
             "UserPromptSubmit",
             "prompt-submitted",
         ));
         config.extend(codex_model_config(ctx.model_endpoint.as_ref()));
-
-        let mut args = Vec::new();
-        for c in config {
-            args.push("-c".into());
-            args.push(c);
-        }
         // Emit an OSC9 desktop-notification escape into the PTY only when
         // Codex pauses for an approval or asks the user a question, so the
         // mux can detect needs-input, forced on regardless of terminal
         // focus. Codex ignores a name it does not know.
-        for c in [
-            "tui.notifications=[\"approval-requested\",\"async-question\"]",
-            "tui.notification_method=\"osc9\"",
-            "tui.notification_condition=\"always\"",
-        ] {
-            args.push("-c".into());
-            args.push(c.into());
-        }
+        config.extend(
+            [
+                "tui.notifications=[\"approval-requested\",\"async-question\"]",
+                "tui.notification_method=\"osc9\"",
+                "tui.notification_condition=\"always\"",
+            ]
+            .map(String::from),
+        );
+        Ok(config)
+    }
+
+    fn config_args(&self, ctx: &SpawnCtx) -> Result<Vec<String>, AdapterError> {
+        trust_project_dir(&ctx.cwd)?;
+        let profile = write_codex_profile(ctx, &Self::profile_lines(ctx)?)?;
+        let mut args = vec!["--profile".into(), profile];
         // Our own pm _hook commands are trusted by construction; without
         // this Codex silently skips untrusted hooks.
         args.push("--dangerously-bypass-hook-trust".into());
@@ -999,7 +1014,71 @@ impl CodexAdapter {
     }
 }
 
-/// Codex's `-c` overrides for a selected entry. Codex has no
+/// Writes the session's Codex profile and returns the name `--profile`
+/// takes. The name carries a digest of the session-files directory, so two
+/// daemons sharing one Codex home never overwrite each other's profile.
+fn write_codex_profile(ctx: &SpawnCtx, lines: &[String]) -> Result<String, AdapterError> {
+    let Some(home) = codex_home() else {
+        return Err(AdapterError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "neither CODEX_HOME nor HOME is set, so there is nowhere to write the Codex profile",
+        )));
+    };
+    std::fs::create_dir_all(&home)?;
+    sweep_codex_profiles(&home, CODEX_PROFILE_RETENTION);
+    let name = format!(
+        "{CODEX_PROFILE_PREFIX}{:016x}-session-{}",
+        fnv1a(ctx.integration.files_dir.as_os_str().as_encoded_bytes()),
+        ctx.integration.session_id
+    );
+    let mut contents = lines.join("\n");
+    contents.push('\n');
+    write_session_file(
+        &home.join(format!("{name}{CODEX_PROFILE_SUFFIX}")),
+        contents,
+    )?;
+    Ok(name)
+}
+
+/// Removes session profiles older than `retention`. A failure leaves the
+/// file for a later sweep rather than failing the spawn.
+fn sweep_codex_profiles(home: &Path, retention: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let is_session_profile = name.starts_with(CODEX_PROFILE_PREFIX)
+            && name.ends_with(CODEX_PROFILE_SUFFIX)
+            && name.contains("-session-");
+        if !is_session_profile {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > retention);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// 64-bit FNV-1a, stable across builds, unlike the standard library hasher.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    bytes.iter().fold(OFFSET_BASIS, |hash, b| {
+        (hash ^ u64::from(*b)).wrapping_mul(PRIME)
+    })
+}
+
+/// Codex's profile settings for a selected entry. Codex has no
 /// small/fast model setting, so `background_model` is ignored. The
 /// provider block only exists when the entry redirects traffic;
 /// otherwise the entry just pins a model on the CLI's own account.
@@ -2601,9 +2680,8 @@ mod tests {
         // Last arg is the settings path, not a prompt.
         assert!(claude.args.iter().any(|a| a == "--settings"));
 
-        let codex = CodexAdapter
-            .spawn_command(&ctx_empty_prompt(tmp.path().to_path_buf()))
-            .unwrap()
+        let codex = codex_spawn(&ctx_empty_prompt(tmp.path().to_path_buf()))
+            .plan
             .spec;
         assert_eq!(
             codex.args.last().unwrap(),
@@ -2617,21 +2695,73 @@ mod tests {
         c
     }
 
-    /// Runs `body` with `HOME` pointed at a scratch directory. The
+    /// Runs `body` with each variable set to the path given, or unset. The
     /// environment is process-wide, so the tests that need it take one
     /// lock rather than racing each other's home.
-    fn with_home<T>(home: &std::path::Path, body: impl FnOnce() -> T) -> T {
-        static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let guard = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = std::env::var_os("HOME");
-        std::env::set_var("HOME", home);
+    fn with_env<T>(vars: &[(&str, Option<&std::path::Path>)], body: impl FnOnce() -> T) -> T {
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous: Vec<_> = vars
+            .iter()
+            .map(|(name, _)| (*name, std::env::var_os(name)))
+            .collect();
+        for (name, value) in vars {
+            match value {
+                Some(path) => std::env::set_var(name, path),
+                None => std::env::remove_var(name),
+            }
+        }
         let out = body();
-        match previous {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
+        for (name, value) in previous {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
         }
         drop(guard);
         out
+    }
+
+    /// Runs `body` with `HOME` pointed at a scratch directory and no
+    /// `CODEX_HOME`, so Codex's files land under that home too.
+    fn with_home<T>(home: &std::path::Path, body: impl FnOnce() -> T) -> T {
+        with_env(&[("HOME", Some(home)), ("CODEX_HOME", None)], body)
+    }
+
+    /// A Codex plan built against a scratch Codex home, with the profile
+    /// file it selects.
+    struct CodexRun {
+        plan: SpawnPlan,
+        profile_name: String,
+        profile: String,
+        home: tempfile::TempDir,
+    }
+
+    fn codex_run(build: impl FnOnce() -> Result<SpawnPlan, AdapterError>) -> CodexRun {
+        let home = tempfile::tempdir().unwrap();
+        let plan = with_env(&[("CODEX_HOME", Some(home.path()))], build).unwrap();
+        let at = plan
+            .spec
+            .args
+            .iter()
+            .position(|a| a == "--profile")
+            .expect("codex is launched with --profile");
+        let profile_name = plan.spec.args[at + 1].clone();
+        let profile = std::fs::read_to_string(
+            home.path()
+                .join(format!("{profile_name}{CODEX_PROFILE_SUFFIX}")),
+        )
+        .unwrap();
+        CodexRun {
+            plan,
+            profile_name,
+            profile,
+            home,
+        }
+    }
+
+    fn codex_spawn(ctx: &SpawnCtx) -> CodexRun {
+        codex_run(|| CodexAdapter.spawn_command(ctx))
     }
 
     fn env_of(spec: &CommandSpec) -> std::collections::HashMap<&str, &str> {
@@ -2706,8 +2836,8 @@ mod tests {
             "'/Volumes/My Shared Files/bin/pm' _hook turn-ended --agent claude"
         );
 
-        let codex = CodexAdapter.spawn_command(&c).unwrap().spec;
-        let hook = config_value(&codex.args, "hooks.Stop=").unwrap();
+        let codex = codex_spawn(&c);
+        let hook = profile_value(&codex.profile, "hooks.Stop=").unwrap();
         assert!(
             hook.contains("command=\"'/Volumes/My Shared Files/bin/pm' _hook turn-ended\""),
             "{hook}"
@@ -2842,8 +2972,8 @@ mod tests {
     fn only_claude_carries_the_harness_brief_and_hook_agent_flag() {
         let tmp = tempfile::tempdir().unwrap();
         let c = ctx(tmp.path().to_path_buf());
-        let codex = CodexAdapter.spawn_command(&c).unwrap().spec;
-        let hook = config_value(&codex.args, "hooks.Stop=").unwrap();
+        let codex = codex_spawn(&c);
+        let hook = profile_value(&codex.profile, "hooks.Stop=").unwrap();
         assert!(!hook.contains("--agent"), "{hook}");
         let gemini = GeminiAdapter.spawn_command(&c).unwrap().spec;
         let settings = gemini_settings_of(&gemini);
@@ -2917,36 +3047,30 @@ mod tests {
         assert_eq!(plan.agent_session_id.as_deref(), Some("uuid-123"));
     }
 
-    /// Returns the value following the flag with the given prefix.
-    fn config_value<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
-        args.iter()
-            .zip(args.iter().skip(1))
-            .find(|(flag, val)| *flag == "-c" && val.starts_with(key))
-            .map(|(_, val)| val.as_str())
+    /// Returns the profile line that starts with `key`.
+    fn profile_value<'a>(profile: &'a str, key: &str) -> Option<&'a str> {
+        profile.lines().find(|line| line.starts_with(key))
     }
 
     #[test]
     fn codex_injects_mcp_hooks_and_trust_bypass() {
         let tmp = tempfile::tempdir().unwrap();
-        let plan = CodexAdapter
-            .spawn_command(&ctx_with_mcp(tmp.path().to_path_buf()))
-            .unwrap();
+        let run = codex_spawn(&ctx_with_mcp(tmp.path().to_path_buf()));
+        let (plan, profile) = (run.plan, run.profile.as_str());
         let spec = plan.spec;
         assert_eq!(spec.program, "codex");
         assert_eq!(plan.agent_session_id, None);
 
         assert_eq!(
-            config_value(&spec.args, "mcp_servers.puppet-master.url="),
+            profile_value(profile, "mcp_servers.puppet-master.url="),
             Some("mcp_servers.puppet-master.url=\"http://127.0.0.1:7676/mcp\"")
         );
-        assert!(config_value(
-            &spec.args,
-            "mcp_servers.puppet-master.bearer_token_env_var="
-        )
-        .is_some());
+        assert!(
+            profile_value(profile, "mcp_servers.puppet-master.bearer_token_env_var=").is_some()
+        );
         assert_eq!(
-            config_value(
-                &spec.args,
+            profile_value(
+                profile,
                 "mcp_servers.puppet-master.default_tools_approval_mode="
             ),
             Some("mcp_servers.puppet-master.default_tools_approval_mode=\"approve\"")
@@ -2954,22 +3078,25 @@ mod tests {
         for (event, kind) in [
             ("Stop", "turn-ended"),
             ("Interrupt", "turn-failed"),
-            ("Notification", "needs-input"),
             ("UserPromptSubmit", "prompt-submitted"),
         ] {
-            let hook = config_value(&spec.args, &format!("hooks.{event}=")).unwrap();
+            let hook = profile_value(profile, &format!("hooks.{event}=")).unwrap();
             assert!(
                 hook.contains(&format!("/usr/local/bin/pm _hook {kind}")),
                 "{hook}"
             );
         }
+        assert!(
+            profile_value(profile, "hooks.Notification=").is_none(),
+            "Codex 0.176 has no Notification hook event"
+        );
         assert!(spec
             .args
             .iter()
             .any(|a| a == "--dangerously-bypass-hook-trust"));
         assert!(plan.detect_osc9_needs_input);
         assert_eq!(
-            config_value(&spec.args, "tui.notifications="),
+            profile_value(profile, "tui.notifications="),
             Some("tui.notifications=[\"approval-requested\",\"async-question\"]"),
             "both an approval and a question to the user mark needs-input"
         );
@@ -2978,42 +3105,110 @@ mod tests {
         // reporting brief rides in developer_instructions instead.
         let prompt = spec.args.last().unwrap();
         assert_eq!(prompt, "fix the tests");
-        let brief = config_value(&spec.args, "developer_instructions=").unwrap();
+        let brief = profile_value(profile, "developer_instructions=").unwrap();
         assert!(brief.contains("report"), "{brief}");
         assert!(brief.contains("flag_blocked"), "{brief}");
         assert_eq!(env_of(&spec)[ENV_SESSION_TOKEN], "tok-abc");
+        assert!(!spec.args.iter().any(|a| a == "-c"), "{:?}", spec.args);
+        assert!(
+            !spec.args.iter().any(|a| a.contains("flag_blocked")),
+            "the instructions stay out of argv"
+        );
+        assert!(
+            !profile.contains("tok-abc"),
+            "the token stays in the environment"
+        );
     }
 
     #[test]
     fn codex_without_mcp_still_injects_hooks_and_plain_prompt() {
         let tmp = tempfile::tempdir().unwrap();
-        let spec = CodexAdapter
-            .spawn_command(&ctx(tmp.path().to_path_buf()))
-            .unwrap()
-            .spec;
-        assert!(config_value(&spec.args, "mcp_servers").is_none());
-        assert!(config_value(&spec.args, "hooks.Stop=").is_some());
-        assert!(config_value(&spec.args, "hooks.Interrupt=").is_some());
-        assert_eq!(spec.args.last().unwrap(), "fix the tests");
+        let run = codex_spawn(&ctx(tmp.path().to_path_buf()));
+        assert!(profile_value(&run.profile, "mcp_servers").is_none());
+        assert!(profile_value(&run.profile, "hooks.Stop=").is_some());
+        assert!(profile_value(&run.profile, "hooks.Interrupt=").is_some());
+        assert_eq!(run.plan.spec.args.last().unwrap(), "fix the tests");
     }
 
     #[test]
     fn codex_resume_uses_resume_subcommand_with_integration() {
         let tmp = tempfile::tempdir().unwrap();
-        let plan = CodexAdapter
-            .resume_command(&ctx_with_mcp(tmp.path().to_path_buf()), "uuid-9")
-            .unwrap();
+        let c = ctx_with_mcp(tmp.path().to_path_buf());
+        let run = codex_run(|| CodexAdapter.resume_command(&c, "uuid-9"));
+        let plan = &run.plan;
         let resume_at = plan.spec.args.iter().position(|a| a == "resume").unwrap();
         assert_eq!(plan.spec.args[resume_at + 1], "uuid-9");
         // Global flags precede the subcommand.
-        assert!(plan.spec.args[..resume_at].iter().any(|a| a == "-c"));
+        assert!(plan.spec.args[..resume_at].iter().any(|a| a == "--profile"));
         assert!(plan.spec.args[..resume_at]
             .iter()
             .any(|a| a == "--dangerously-bypass-hook-trust"));
-        let hook = config_value(&plan.spec.args, "hooks.Interrupt=").unwrap();
+        assert_eq!(
+            run.profile_name,
+            codex_spawn(&c).profile_name,
+            "a resume rewrites the profile its session started with"
+        );
+        let hook = profile_value(&run.profile, "hooks.Interrupt=").unwrap();
         assert!(hook.contains("_hook turn-failed"));
         assert!(hook.contains(&format!("timeout={CODEX_INTERRUPT_HOOK_TIMEOUT_SECONDS}")));
         assert_eq!(plan.agent_session_id.as_deref(), Some("uuid-9"));
+    }
+
+    #[test]
+    fn codex_profiles_are_private_and_unique_per_daemon_and_session() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let run = codex_spawn(&ctx(first.path().to_path_buf()));
+        let other_daemon = codex_spawn(&ctx(second.path().to_path_buf()));
+        let mut next = ctx(first.path().to_path_buf());
+        next.integration.session_id = 8;
+        let other_session = codex_spawn(&next);
+        assert!(run.profile_name.starts_with(CODEX_PROFILE_PREFIX));
+        assert!(run.profile_name.ends_with("-session-7"));
+        assert_ne!(run.profile_name, other_daemon.profile_name);
+        assert_ne!(run.profile_name, other_session.profile_name);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = run
+                .home
+                .path()
+                .join(format!("{}{CODEX_PROFILE_SUFFIX}", run.profile_name));
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, SESSION_FILE_MODE);
+        }
+    }
+
+    #[test]
+    fn codex_profile_sweep_removes_only_stale_session_profiles() {
+        let home = tempfile::tempdir().unwrap();
+        let retention = std::time::Duration::from_secs(60 * 60);
+        let past_retention = std::time::SystemTime::now() - 2 * retention;
+        let touch = |name: &str, old: bool| {
+            let path = home.path().join(name);
+            std::fs::write(&path, "").unwrap();
+            if old {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(past_retention)
+                    .unwrap();
+            }
+            path
+        };
+        let stale = touch("pm-00000000000000aa-session-1.config.toml", true);
+        let fresh = touch("pm-00000000000000aa-session-2.config.toml", false);
+        let users_profile = touch("work.config.toml", true);
+        let users_config = touch("config.toml", true);
+
+        sweep_codex_profiles(home.path(), retention);
+
+        assert!(!stale.exists());
+        assert!(fresh.exists());
+        assert!(users_profile.exists());
+        assert!(users_config.exists());
     }
 
     fn gemini_settings_of(spec: &CommandSpec) -> serde_json::Value {
@@ -3965,48 +4160,47 @@ console.log(JSON.stringify(sent));
     }
 
     #[test]
-    fn codex_takes_model_and_provider_from_config_overrides() {
+    fn codex_takes_model_and_provider_from_its_profile() {
         let tmp = tempfile::tempdir().unwrap();
-        let spec = CodexAdapter
-            .spawn_command(&ctx_with_endpoint(
-                tmp.path().to_path_buf(),
-                endpoint(ModelDialect::OpenaiResponses),
-            ))
-            .unwrap()
-            .spec;
+        let run = codex_spawn(&ctx_with_endpoint(
+            tmp.path().to_path_buf(),
+            endpoint(ModelDialect::OpenaiResponses),
+        ));
+        let (spec, profile) = (run.plan.spec, run.profile.as_str());
 
         assert_eq!(
-            config_value(&spec.args, "model="),
+            profile_value(profile, "model="),
             Some("model=\"gateway/big\"")
         );
         assert_eq!(
-            config_value(&spec.args, "model_provider="),
+            profile_value(profile, "model_provider="),
             Some("model_provider=\"puppet-master\"")
         );
         assert_eq!(
-            config_value(&spec.args, "model_providers.puppet-master.name="),
+            profile_value(profile, "model_providers.puppet-master.name="),
             Some("model_providers.puppet-master.name=\"Gateway\"")
         );
         assert_eq!(
-            config_value(&spec.args, "model_providers.puppet-master.base_url="),
+            profile_value(profile, "model_providers.puppet-master.base_url="),
             Some("model_providers.puppet-master.base_url=\"https://gw.example/v1\"")
         );
         // The credential is named, not written: Codex reads it from the
         // variable the adapter exports.
         assert_eq!(
-            config_value(&spec.args, "model_providers.puppet-master.env_key="),
+            profile_value(profile, "model_providers.puppet-master.env_key="),
             Some("model_providers.puppet-master.env_key=\"PM_MODEL_API_KEY\"")
         );
         assert_eq!(
-            config_value(&spec.args, "model_providers.puppet-master.wire_api="),
+            profile_value(profile, "model_providers.puppet-master.wire_api="),
             Some("model_providers.puppet-master.wire_api=\"responses\"")
         );
         assert_eq!(env_of(&spec)["PM_MODEL_API_KEY"], "sk-secret-value");
+        assert!(!profile.contains("sk-secret-value"));
     }
 
     /// Codex has no small/fast model setting, so an entry's background
-    /// model must reach neither its config overrides nor its
-    /// environment rather than being written somewhere inert.
+    /// model must reach neither its profile, its argv nor its environment
+    /// rather than being written somewhere inert.
     #[test]
     fn codex_emits_nothing_for_the_background_model() {
         let tmp = tempfile::tempdir().unwrap();
@@ -4015,10 +4209,12 @@ console.log(JSON.stringify(sent));
             tmp.path().to_path_buf(),
             endpoint(ModelDialect::OpenaiResponses),
         );
-        for spec in [
-            CodexAdapter.spawn_command(&ctx).unwrap().spec,
-            CodexAdapter.resume_command(&ctx, "uuid-1").unwrap().spec,
+        for run in [
+            codex_spawn(&ctx),
+            codex_run(|| CodexAdapter.resume_command(&ctx, "uuid-1")),
         ] {
+            let spec = run.plan.spec;
+            assert!(!run.profile.contains("gateway/small"), "{}", run.profile);
             assert!(
                 !spec.args.iter().any(|a| a.contains("gateway/small")),
                 "{:?}",
@@ -4049,6 +4245,17 @@ console.log(JSON.stringify(sent));
         assert!(!std::fs::read_to_string(config)
             .unwrap_or_default()
             .contains("sk-secret-value"));
+        let mut profiles = 0;
+        for entry in std::fs::read_dir(home.path().join(".codex")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.to_string_lossy().ends_with(CODEX_PROFILE_SUFFIX) {
+                profiles += 1;
+                assert!(!std::fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("sk-secret-value"));
+            }
+        }
+        assert!(profiles > 0, "the walk covered the Codex profile");
     }
 
     fn no_adapter_leaks_the_key() {
@@ -4119,16 +4326,13 @@ console.log(JSON.stringify(sent));
         assert!(!env.contains_key("ANTHROPIC_AUTH_TOKEN"));
 
         endpoint.dialect = ModelDialect::OpenaiResponses;
-        let codex = CodexAdapter
-            .spawn_command(&ctx_with_endpoint(
-                tmp.path().to_path_buf(),
-                endpoint.clone(),
-            ))
-            .unwrap()
-            .spec;
-        assert!(config_value(&codex.args, "model=").is_some());
-        assert!(config_value(&codex.args, "model_provider=").is_none());
-        assert!(!env_of(&codex).contains_key("PM_MODEL_API_KEY"));
+        let codex = codex_spawn(&ctx_with_endpoint(
+            tmp.path().to_path_buf(),
+            endpoint.clone(),
+        ));
+        assert!(profile_value(&codex.profile, "model=").is_some());
+        assert!(profile_value(&codex.profile, "model_provider=").is_none());
+        assert!(!env_of(&codex.plan.spec).contains_key("PM_MODEL_API_KEY"));
 
         endpoint.dialect = ModelDialect::GoogleGenai;
         let gemini = GeminiAdapter
@@ -4293,13 +4497,12 @@ console.log(JSON.stringify(sent));
     #[test]
     fn codex_permission_flags_map_per_mode() {
         let tmp = tempfile::tempdir().unwrap();
-        let auto = CodexAdapter
-            .spawn_command(&ctx_with_mode(
-                tmp.path().to_path_buf(),
-                PermissionMode::Auto,
-            ))
-            .unwrap()
-            .spec;
+        let auto = codex_spawn(&ctx_with_mode(
+            tmp.path().to_path_buf(),
+            PermissionMode::Auto,
+        ))
+        .plan
+        .spec;
         assert!(auto
             .args
             .windows(2)
@@ -4309,25 +4512,23 @@ console.log(JSON.stringify(sent));
             .windows(2)
             .any(|w| w[0] == "-a" && w[1] == "on-request"));
 
-        let bypass = CodexAdapter
-            .spawn_command(&ctx_with_mode(
-                tmp.path().to_path_buf(),
-                PermissionMode::Bypass,
-            ))
-            .unwrap()
-            .spec;
+        let bypass = codex_spawn(&ctx_with_mode(
+            tmp.path().to_path_buf(),
+            PermissionMode::Bypass,
+        ))
+        .plan
+        .spec;
         assert!(bypass
             .args
             .iter()
             .any(|a| a == "--dangerously-bypass-approvals-and-sandbox"));
 
-        let default = CodexAdapter
-            .spawn_command(&ctx_with_mode(
-                tmp.path().to_path_buf(),
-                PermissionMode::Default,
-            ))
-            .unwrap()
-            .spec;
+        let default = codex_spawn(&ctx_with_mode(
+            tmp.path().to_path_buf(),
+            PermissionMode::Default,
+        ))
+        .plan
+        .spec;
         assert!(!default.args.iter().any(|a| a == "--sandbox"));
     }
 

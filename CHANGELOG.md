@@ -4,6 +4,12 @@
 
 - [Desktop] Add macOS desktop client.
 
+- [Daemon] Codex 0.176 and later start again, where every new or resumed Codex session exited immediately with "unknown configuration field `hooks.Notification`".
+
+- [Daemon] Codex sessions read their Puppet Master settings and instructions from a per-session profile in the Codex home (`pm-<id>-session-<n>.config.toml`, selected with `--profile`) instead of `-c` overrides, so the instructions no longer appear in the process list. Profiles older than 30 days are removed.
+
+- [Daemon] `spawn.program_status` is on by default, so agents that speak the Program Status Protocol (OSC 7501) drive their session state. Turn it off with `pm config set spawn.program_status false`.
+
 - [Daemon] Agents are told to use the managed browser mainly for testing local services, and to ask before browsing public internet sites.
 
 ## 0.11.2 — 2026-12-03

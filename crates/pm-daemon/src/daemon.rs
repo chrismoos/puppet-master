@@ -1132,7 +1132,7 @@ pub const KNOWN_SETTINGS: &[(&str, &str, &str)] = &[
     ),
     (
         SETTING_SPAWN_PROGRAM_STATUS,
-        "false",
+        "true",
         "let spawned agents report their state through the Program Status \
          Protocol (OSC 7501): the agent terminal answers the protocol's \
          feature query, keeps the agent's records, and removes the \
@@ -6206,13 +6206,13 @@ impl Daemon {
     }
 
     /// Whether agent terminals consume the Program Status Protocol; the
-    /// stored setting, else off.
+    /// stored setting, else on.
     fn spawn_program_status(&self) -> bool {
         self.storage
             .get_setting(SETTING_SPAWN_PROGRAM_STATUS)
             .ok()
             .flatten()
-            .is_some_and(|v| v == "true")
+            .is_none_or(|v| v == "true")
     }
 
     /// [`Self::spawn_program_status`] for a worker that can honor it.

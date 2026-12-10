@@ -1132,13 +1132,22 @@ fn spawned_with_program_status(reg: &mut pm_daemon::daemon::WorkerRegistration) 
 /// The setting lives on the controller, so it travels with the spawn, and
 /// only to a worker that can honor it.
 #[tokio::test]
-async fn a_remote_spawn_asks_for_program_status_only_when_on_and_supported() {
+async fn a_remote_spawn_asks_for_program_status_unless_off_or_unsupported() {
     let env = daemon_env();
     let mut current = enroll(&env);
     let mut older = enroll_at_protocol(&env, pm_protocol::WORKER_PROTOCOL_PROGRAM_STATUS - 1);
 
     spawn_remote(&env, current.worker_id);
-    assert!(!spawned_with_program_status(&mut current), "off by default");
+    assert!(spawned_with_program_status(&mut current), "on by default");
+
+    env.daemon
+        .set_setting(
+            pm_daemon::daemon::SETTING_SPAWN_PROGRAM_STATUS,
+            Some("false"),
+        )
+        .unwrap();
+    spawn_remote(&env, current.worker_id);
+    assert!(!spawned_with_program_status(&mut current));
 
     env.daemon
         .set_setting(

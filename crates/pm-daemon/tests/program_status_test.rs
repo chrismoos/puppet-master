@@ -43,15 +43,15 @@ impl AgentAdapter for HookedScriptedAgent {
     }
 }
 
-/// A daemon with the setting as given, applying Program Status changes as
-/// the server would.
-fn program_status_env(enabled: bool) -> TestEnv {
+/// A daemon with the setting stored as given, or left unset, applying
+/// Program Status changes as the server would.
+fn program_status_env_with(setting: Option<&str>) -> TestEnv {
     let mut registry = AdapterRegistry::empty();
     registry.register(Box::new(HookedScriptedAgent));
     let mut env = daemon_env_with_registry(registry, None);
-    if enabled {
+    if let Some(value) = setting {
         env.daemon
-            .set_setting(SETTING_SPAWN_PROGRAM_STATUS, Some("true"))
+            .set_setting(SETTING_SPAWN_PROGRAM_STATUS, Some(value))
             .unwrap();
     }
     let mut updates = env.program_status_rx.take().unwrap();
@@ -62,6 +62,10 @@ fn program_status_env(enabled: bool) -> TestEnv {
         }
     });
     env
+}
+
+fn program_status_env(enabled: bool) -> TestEnv {
+    program_status_env_with(Some(if enabled { "true" } else { "false" }))
 }
 
 fn b64(text: &str) -> String {
@@ -260,6 +264,16 @@ async fn a_rejected_report_changes_nothing_and_a_bad_id_never_reaches_the_root()
     assert_eq!(current.state, SessionState::Working);
     assert_eq!(current.program_status.len(), 2);
     assert_eq!(current.program_status[0].state, ProgramStatusState::Working);
+}
+
+#[tokio::test]
+async fn an_unset_setting_answers_the_probe() {
+    let env = program_status_env_with(None);
+    let (_id, mut agent) = Agent::start(&env).await;
+    assert_eq!(
+        agent.probe(&env).await,
+        "OUT PSTATUS SUPPORTED 1b5d373530313b3f1b5c"
+    );
 }
 
 #[tokio::test]
