@@ -3743,7 +3743,7 @@ dependencies = [
 
 [[package]]
 name = "pm-ghostty"
-version = "0.11.3-dev.3"
+version = "0.11.3"
 dependencies = [
  "sha2",
 ]
@@ -3772,7 +3772,7 @@ dependencies = [
 
 [[package]]
 name = "pm-protocol"
-version = "0.11.3-dev.3"
+version = "0.11.3"
 dependencies = [
  "bytes",
  "prost",
