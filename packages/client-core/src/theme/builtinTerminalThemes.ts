@@ -1,4 +1,4 @@
-import bundledThemes from "./builtinTerminalThemes.json";
+import bundledThemes from "./builtinTerminalThemes.json" with { type: "json" };
 import {
   BUILTIN_TERMINAL_THEME,
   CORE_COLOR_KEYS,

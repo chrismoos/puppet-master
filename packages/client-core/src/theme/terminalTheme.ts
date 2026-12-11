@@ -1,4 +1,4 @@
-import bundledThemes from "./builtinTerminalThemes.json";
+import bundledThemes from "./builtinTerminalThemes.json" with { type: "json" };
 
 export const USER_TERMINAL_THEME_KEY = "terminal.theme";
 export const TERMINAL_THEME_KIND = "puppet-master-terminal-theme";
