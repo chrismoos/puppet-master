@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- [Daemon] Agents are no longer offered the plan tools, so they cannot create plans or present plan decisions. Existing plans stay readable in the dashboard.
+
 ## 0.11.3 — 2026-12-10
 
 - [Desktop] Add macOS desktop client.

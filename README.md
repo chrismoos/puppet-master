@@ -24,8 +24,8 @@ containers. Your agents use their existing CLIs, accounts, and model settings.
 - **Keep sessions within reach.** The web dashboard and iOS app connect to the
   same live agent terminal and its scrollback. Close a browser tab without
   stopping the agent.
-- **Give agents shared context.** Set bucket and project instructions, track
-  tasks on the board, and work through plans with questions and decisions.
+- **Give agents shared context.** Set bucket and project instructions and
+  track tasks on the board.
 - **Review the work.** Ask an agent to open a code or document review. Leave
   comments, have it make changes, and follow the updated diff in your browser.
 - **Share what they build.** Publish a running preview or a directory of files

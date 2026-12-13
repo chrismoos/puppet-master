@@ -1010,14 +1010,6 @@ async fn mcp_endpoint_speaks_the_protocol_subset() {
             "list_dirs",
             "unpublish_dir",
             "unpublish_port",
-            "upsert_plan",
-            "sync_plan",
-            "present_plan_decision",
-            "present_plan_decision_batch",
-            "resolve_plan_decision",
-            "post_plan_message",
-            "get_plan",
-            "list_plans",
             "list_connections",
             "get_connection",
             "list_connection_tools",
@@ -1183,6 +1175,23 @@ async fn mcp_endpoint_speaks_the_protocol_subset() {
         .unwrap()
         .contains("unknown tool"));
 
+    for retired in ["upsert_plan", "present_plan_decision", "list_plans"] {
+        let (_, body) = rpc(
+            &app,
+            Some(&token),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+                "name":retired,"arguments":{"plan":1}}}),
+        )
+        .await;
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("unknown tool"),
+            "{retired} must not be callable: {body}"
+        );
+    }
+
     let (_, body) = rpc(
         &app,
         Some(&token),
@@ -1347,14 +1356,6 @@ async fn item_tools_are_gated_by_the_spawn_toggle() {
             "list_dirs",
             "unpublish_dir",
             "unpublish_port",
-            "upsert_plan",
-            "sync_plan",
-            "present_plan_decision",
-            "present_plan_decision_batch",
-            "resolve_plan_decision",
-            "post_plan_message",
-            "get_plan",
-            "list_plans",
             "list_connections",
             "get_connection",
             "list_connection_tools",
