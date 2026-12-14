@@ -4,6 +4,12 @@
 
 - [Daemon] Agents are no longer offered the plan tools, so they cannot create plans or present plan decisions. Existing plans stay readable in the dashboard.
 
+- [Web] Model profiles are one account and one model name. A seeded endpoint fills its API URLs, and a custom endpoint takes the URLs you type. A custom endpoint with an omitted API URL drops that API, including an older entry that only pinned a model on the agent's own endpoint. The session tab strip shows the profile beside the worker, and New session keeps the model profile with the role, project, worker, and agent.
+
+- [Desktop] The native client uses the same model profile editor, session chip, and New session form.
+
+- [Desktop] Color emoji in the native terminal keep their own colors, where a check mark or a cross could draw as a hatched box.
+
 ## 0.11.3 — 2026-12-10
 
 - [Desktop] Add macOS desktop client.

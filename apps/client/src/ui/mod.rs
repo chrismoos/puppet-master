@@ -33,6 +33,7 @@ pub mod kit;
 pub mod local_preferences;
 pub mod long_scrollbar;
 pub mod modal;
+pub mod model_presets;
 pub mod models;
 pub mod pane_area;
 pub mod panes;

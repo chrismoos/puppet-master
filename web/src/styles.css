@@ -5477,9 +5477,9 @@ svg.sb-rail-glyph {
   display: inline-block;
   margin: 0 2px;
   padding: 1px 7px;
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--blue) 40%, transparent);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: var(--radius-chip);
   font: inherit;
   cursor: pointer;
@@ -5494,12 +5494,6 @@ svg.sb-rail-glyph {
   content: " ▾";
   color: var(--muted);
   font-size: 10px;
-}
-
-.spawn-chip.is-default {
-  color: var(--text);
-  background: var(--panel);
-  border-color: var(--line);
 }
 
 .spawn-chip-menu {
@@ -6495,22 +6489,38 @@ svg.sb-rail-glyph {
 }
 
 .model-profile {
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  margin-bottom: 8px;
   background: var(--panel);
 }
 
-.model-profile-head {
+.profile-summary {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
   padding: 8px 14px;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.model-profile-head .catalog-name {
-  flex: 1;
-  text-align: left;
+.profile-summary-name {
+  color: var(--bright);
+  font-weight: 650;
+}
+
+.profile-key-state {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.profile-summary-sub {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
 }
 
 .model-profile-body {
@@ -6521,36 +6531,201 @@ svg.sb-rail-glyph {
   border-top: 1px solid var(--line);
 }
 
-.model-profile-identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+.profile-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
-  padding-top: 12px;
+  align-items: end;
 }
 
-.model-endpoint {
+.profile-pair .field,
+.profile-endpoint .field {
+  min-width: 0;
+}
+
+.profile-endpoint select {
+  max-width: 320px;
+}
+
+.profile-urls {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  padding: 10px 12px;
 }
 
-.model-endpoint legend {
-  font-family: var(--mono);
+.profile-url {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
   font-size: 12px;
-  padding: 0 6px;
 }
 
-.model-endpoint-actions {
+.profile-url code {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+.profile-keybox {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+  overflow: hidden;
+}
+
+.profile-keybox input,
+.profile-key-mask {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  padding: 0 8px;
+}
+
+.profile-key-mask {
+  display: flex;
+  align-items: center;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.profile-keybox button {
+  flex: none;
+  padding: 0 10px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--line);
+  font: inherit;
+  cursor: pointer;
+}
+
+.profile-keybox button:hover {
+  color: var(--bright);
+}
+
+.profile-savebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.profile-save-end {
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 
 .model-profile-select {
   max-width: 100%;
+}
+
+.profile-chip {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 140px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.profile-chip svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.profile-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-tabs-ident {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  margin-right: 6px;
+}
+
+.spawn-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spawn-form-title {
+  margin: 0;
+  color: var(--bright);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.spawn-form-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 12px;
+}
+
+.spawn-form-grid > .field {
+  min-width: 0;
+  align-items: stretch;
+}
+
+.spawn-form-grid .spawn-profile {
+  grid-column: 1 / -1;
+}
+
+/* A percentage width on this wrap collapses to the label, so it stretches as a block and the button fills that. */
+.spawn-form-grid .spawn-chip-wrap {
+  display: block;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.spawn-form-grid .spawn-chip {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0;
+}
+
+.spawn-form-grid .spawn-chip:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.spawn-form-grid .spawn-chip-menu {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
+
+.spawn-form-grid .spawn-profile select {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 /* ---- review ---- */

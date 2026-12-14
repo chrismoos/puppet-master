@@ -173,7 +173,7 @@ function renderPanel({
 }
 
 describe("SpawnPopover variants", () => {
-  it("opens the bucket ＋ as a supervisor sentence with quiet default chips", () => {
+  it("opens the bucket ＋ as a new-session form with quiet default chips", () => {
     const html = renderPopover({ kind: "bucket", bucketId: "1" });
     // Supervisor is the default, so the role chip reads as one and stays
     // quiet like every other inherited default.
@@ -187,10 +187,40 @@ describe("SpawnPopover variants", () => {
     expect(html).toMatch(/data-chip="agent"[^>]*>Claude</);
     expect(html).toMatch(/is-default[^>]*data-chip="agent"/);
     expect(html).toContain('aria-label="dismiss"');
-    expect(html).toContain("▾ permissions, profile, directory");
+    expect(html).toContain("New session");
+    expect(html).toContain("N/A (harness default)");
+    expect(html).not.toContain("agent account");
+    expect(html).toContain("▾ permissions and directory");
     expect(html).toContain('type="submit"');
     expect(html).toContain('aria-expanded="true"');
     expect(html).not.toContain("spawn-items-api");
+  });
+
+  it("names a chosen profile and says when that agent cannot use it", () => {
+    const withProfile = fixtureState({
+      modelProfiles: new Map([["5", gateway]]),
+      agentDialects,
+    });
+    const chosen = renderPanel({
+      state: withProfile,
+      draft: { profileOverride: "5", agentOverride: AgentKind.CODEX },
+    });
+    expect(chosen).toContain("Gateway");
+    expect(chosen).toContain("Codex cannot use this profile");
+    expect(chosen).not.toContain("covers");
+    const inherited = renderPanel({
+      state: fixtureState({
+        modelProfiles: new Map([["5", gateway]]),
+        agentDialects,
+        projects: new Map([
+          ["2", create(ProjectSchema, { ...configurator, modelProfileId: 5n })],
+          ["4", trucks],
+        ]),
+      }),
+      draft: { agentOverride: AgentKind.CODEX },
+    });
+    expect(inherited).toContain("N/A (harness default)");
+    expect(inherited).toContain("Codex cannot use this profile");
   });
 
   it("offers the supervisor role on the same bucket ＋, rather than a second button", () => {
@@ -346,7 +376,7 @@ describe("SpawnPopover validation", () => {
       draft: { agentOverride: AgentKind.CODEX, profileOverride: "5" },
       state: fixtureState({ modelProfiles: new Map([["5", gateway]]), agentDialects }),
     });
-    expect(html).toContain("Gateway has no endpoint Codex can use — this spawn will be rejected");
+    expect(html).toContain("Codex cannot use this profile");
   });
 
   it("shows a submit error inline", () => {

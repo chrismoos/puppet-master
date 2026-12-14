@@ -29,6 +29,7 @@ struct Viewport {
 @group(0) @binding(0) var<uniform> viewport: Viewport;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
+@group(0) @binding(3) var color_atlas: texture_2d<f32>;
 
 fn corner(index: u32) -> vec2<f32> {
   return vec2<f32>(f32(index & 1u), f32((index >> 1u) & 1u));
@@ -89,4 +90,10 @@ fn glyph_vs(
 fn glyph_fs(in: GlyphOut) -> @location(0) vec4<f32> {
   let coverage = mask_coverage(textureSample(atlas, atlas_sampler, in.uv).r, in.color.rgb);
   return output_color(vec4<f32>(in.color.rgb, in.color.a * coverage));
+}
+
+@fragment
+fn color_glyph_fs(in: GlyphOut) -> @location(0) vec4<f32> {
+  let texel = textureSample(color_atlas, atlas_sampler, in.uv);
+  return output_color(vec4<f32>(texel.rgb, texel.a * in.color.a));
 }

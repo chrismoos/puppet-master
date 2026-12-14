@@ -18,7 +18,6 @@ import { useAppState, useClient } from "../state/hooks";
 import { permissionModeLabel, resolvePermissionMode } from "@puppet-master/client-core/state/permission";
 import { AGENTS, agentLabel, resolveAgent } from "@puppet-master/client-core/state/agent";
 import {
-  coveredAgents,
   profileApplies,
   resolveModelProfile,
   selectEndpoint,
@@ -59,10 +58,10 @@ const CHIP_MENU_MARGIN = 8;
 
 /// Returns how far a menu must move along x to sit inside the window.
 ///
-/// The chips sit inline in a sentence that reflows, so a chip can be
-/// anywhere on the line and no fixed edge is right for every one of
-/// them: anchoring left sends the menu off the right of a chip near the
-/// end, anchoring right sends it off the left of a chip near the start.
+/// The chips sit in the spawn form, so a chip can be anywhere in the
+/// grid and no fixed edge is right for every one of them: anchoring
+/// left sends the menu off the right of a chip near the end, anchoring
+/// right sends it off the left of a chip near the start.
 /// The menu keeps its natural anchor and is pulled back only as far as
 /// it has to be, which is why a menu that already fits does not move.
 export function chipMenuShift(
@@ -118,6 +117,7 @@ function Chip({
   label,
   changed,
   open,
+  autoFocus = false,
   onToggle,
   children,
 }: {
@@ -125,6 +125,7 @@ function Chip({
   label: string;
   changed: boolean;
   open: boolean;
+  autoFocus?: boolean;
   onToggle: () => void;
   children: ReactNode;
 }) {
@@ -162,6 +163,7 @@ function Chip({
         data-chip={chipKey}
         aria-haspopup="menu"
         aria-expanded={open}
+        autoFocus={autoFocus}
         onClick={onToggle}
       >
         {label}
@@ -271,7 +273,6 @@ export function SpawnPopoverPanel({
 
   const inheritedAgent = resolveAgent(selectedProject, selectedBucket);
   const effectiveAgent = resolveAgent(selectedProject, selectedBucket, draft.agentOverride);
-  const inheritedProfile = resolveModelProfile(selectedProject, selectedBucket);
   const effectiveProfile = resolveModelProfile(
     selectedProject,
     selectedBucket,
@@ -323,6 +324,7 @@ export function SpawnPopoverPanel({
       label={supervisor ? "supervisor" : "worker"}
       changed={!supervisor}
       open={chipMenu === "role"}
+      autoFocus
       onToggle={() => onToggleChipMenu("role")}
     >
       <ChipOption
@@ -429,9 +431,51 @@ export function SpawnPopoverPanel({
       >
         <span aria-hidden="true">✕</span>
       </button>
-      <p className="spawn-pop-sentence">
-        {roleChip} in {projectChip} on {hostChip} as {agentChip}
-      </p>
+      <div className="spawn-form">
+        <h3 className="spawn-form-title">New session</h3>
+        <div className="spawn-form-grid">
+          <div className="field">
+            <span className="field-label">Role</span>
+            {roleChip}
+          </div>
+          <div className="field">
+            <span className="field-label">Project</span>
+            {projectChip}
+          </div>
+          <div className="field">
+            <span className="field-label">Worker</span>
+            {hostChip}
+          </div>
+          <div className="field">
+            <span className="field-label">Agent</span>
+            {agentChip}
+          </div>
+          <label className="field spawn-profile">
+            <span className="field-label">Model profile</span>
+            <select
+              aria-label="model profile"
+              className="spawn-profile-select"
+              value={draft.profileOverride}
+              onChange={(event) => onSetProfile(event.target.value)}
+              data-testid="spawn-model-profile"
+            >
+              <option value="">N/A (harness default)</option>
+              {[...state.modelProfiles.values()]
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((profile) => (
+                  <option key={profile.id.toString()} value={profile.id.toString()}>
+                    {profile.name}
+                  </option>
+                ))}
+            </select>
+            {effectiveProfileRecord && !profileEndpoint && profileApplies(effectiveAgent.agent, state.agentDialects) && (
+              <span className="field-warn" data-testid="profile-incompatible">
+                {agentLabel(effectiveAgent.agent)} cannot use this profile
+              </span>
+            )}
+          </label>
+        </div>
+      </div>
       {!hasProjects && (
         <p className="muted-line">
           no projects yet — create one under <a href="#/settings/projects">Settings</a> first
@@ -443,16 +487,11 @@ export function SpawnPopoverPanel({
       {unavailableReason && state.workers.size > 0 && (
         <span className="field-warn">{unavailableReason}</span>
       )}
-      {effectiveProfileRecord && !profileEndpoint && profileApplies(effectiveAgent.agent, state.agentDialects) && (
-        <span className="field-warn">
-          {effectiveProfileRecord.name} has no endpoint {agentLabel(effectiveAgent.agent)} can use — this spawn will be rejected
-        </span>
-      )}
       {installation}
       {error && <p className="form-error">{error}</p>}
       <div className="spawn-pop-actions">
         <button type="button" className="spawn-pop-fold" onClick={onToggleExpanded} aria-expanded={expanded}>
-          {expanded ? "▴ fewer options" : "▾ permissions, profile, directory"}
+          {expanded ? "▴ fewer options" : "▾ permissions and directory"}
         </button>
         <button
           type="submit"
@@ -488,41 +527,6 @@ export function SpawnPopoverPanel({
               <span className="field-warn">bypass skips every permission check for this session</span>
             )}
           </label>
-          {state.modelProfiles.size > 0 && (
-            <label className="field">
-              <span className="field-label">model profile</span>
-              {/* An explicit name keeps profile names, which are user data,
-                  out of this control's accessible name. */}
-              <select
-                aria-label="model profile"
-                value={draft.profileOverride}
-                onChange={(e) => onSetProfile(e.target.value)}
-                data-testid="spawn-model-profile"
-              >
-                <option value="">
-                  {inheritedProfile
-                    ? `${state.modelProfiles.get(inheritedProfile.profileId.toString())?.name ?? `profile ${inheritedProfile.profileId}`} — ${inheritedProfile.source} default`
-                    : "agent account — no profile"}
-                </option>
-                {[...state.modelProfiles.values()]
-                  .sort((a, b) => a.name.localeCompare(b.name))
-                  .map((profile) => (
-                    <option key={profile.id.toString()} value={profile.id.toString()}>
-                      {profile.name} — covers {coveredAgents(profile, state.agentDialects).map(agentLabel).join(", ") || "no agent"}
-                    </option>
-                  ))}
-              </select>
-              <span className="field-note" data-testid="effective-model-profile">
-                {!effectiveProfileRecord
-                  ? `Effective: ${agentLabel(effectiveAgent.agent)}'s own account`
-                  : profileEndpoint
-                    ? `Effective: ${effectiveProfileRecord.name} · ${profileEndpoint.model}${effectiveProfile?.source === "explicit" ? " · this spawn override" : ` · ${effectiveProfile?.source} default`}`
-                    : profileApplies(effectiveAgent.agent, state.agentDialects)
-                      ? `${effectiveProfileRecord.name} has no endpoint ${agentLabel(effectiveAgent.agent)} can use — this spawn will be rejected`
-                      : `Effective: ${agentLabel(effectiveAgent.agent)}'s own account — no profile applies to it`}
-              </span>
-            </label>
-          )}
           <label className="field">
             <span className="field-label">working directory</span>
             <DirectoryPicker
@@ -670,9 +674,9 @@ function SpawnPopoverForm({
     dispatchCwd({ type: "default-changed", value: defaultCwd });
   }, [defaultCwd]);
 
-  // Focus lands on the spawn button, so ＋ then Enter spawns with defaults.
-  useEffect(() => {
-    formRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+  // Role is the first dropdown, so a named profile does not take the keyboard when the card opens.
+  useLayoutEffect(() => {
+    formRef.current?.querySelector<HTMLButtonElement>('[data-chip="role"]')?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -686,13 +690,21 @@ function SpawnPopoverForm({
     };
     const onDown = (e: MouseEvent) => {
       if (chipMenuRef.current === null) return;
-      if (!(e.target instanceof Element) || !e.target.closest(".spawn-chip-wrap")) setChipMenu(null);
+      const target = e.target;
+      if (target instanceof Element) {
+        const wrap = target.closest(".spawn-chip-wrap");
+        if (wrap?.querySelector(".spawn-chip-menu")) return;
+      }
+      // The press belongs to the open menu, so a field label cannot activate its button and open it again.
+      setChipMenu(null);
+      e.preventDefault();
+      e.stopPropagation();
     };
     document.addEventListener("keydown", onKey, true);
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("mousedown", onDown, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("mousedown", onDown, true);
     };
   }, []);
 

@@ -7,7 +7,7 @@ import { PlanWorkspace } from "./PlanWorkspace";
 import { StateBadge } from "../components/StateBadge";
 import { SessionInfoButton } from "../components/SessionInfoButton";
 import { SessionShares } from "./SessionShares";
-import { UnavailableWorkerChip, WorkerChip } from "../components/WorkerChip";
+import { ProfileChip, UnavailableWorkerChip, WorkerChip } from "../components/WorkerChip";
 import { LOCAL_WORKER_ID, agentLabel, sessionDisplayName, sessionElapsed, sessionEnded, sessionStatusLine, stateStyle } from "@puppet-master/client-core/format";
 import { useAppState, useClient, useNow } from "../state/hooks";
 import { workerUnavailableReason } from "@puppet-master/client-core/state/worker";
@@ -512,6 +512,23 @@ export function SessionPane({
             >
               {session.resumable ? "resume" : "restart"}
             </button>
+          )}
+          {session && (session.workerId !== LOCAL_WORKER_ID || session.modelProfileId !== undefined) && (
+            <span className="terminal-tabs-ident">
+              {session.workerId !== LOCAL_WORKER_ID && (
+                worker
+                  ? <WorkerChip worker={worker} />
+                  : workerUnavailable
+                    ? <UnavailableWorkerChip workerId={session.workerId} />
+                    : null
+              )}
+              {session.modelProfileId !== undefined && (
+                <ProfileChip
+                  name={state.modelProfiles.get(session.modelProfileId.toString())?.name
+                    ?? `profile ${session.modelProfileId}`}
+                />
+              )}
+            </span>
           )}
           {session && (
             <SessionInfoButton

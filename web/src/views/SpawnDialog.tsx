@@ -9,7 +9,6 @@ import { permissionModeLabel, resolvePermissionMode } from "@puppet-master/clien
 import { agentFromValue, agentLabel, agentValue, resolveAgent } from "@puppet-master/client-core/state/agent";
 import { AgentSelect } from "../components/AgentSelect";
 import {
-  coveredAgents,
   profileApplies,
   resolveModelProfile,
   selectEndpoint,
@@ -103,7 +102,6 @@ export function SpawnDialog({
     : undefined;
   const inheritedAgent = resolveAgent(selectedProject, selectedBucket);
   const effectiveAgent = resolveAgent(selectedProject, selectedBucket, agentOverride);
-  const inheritedProfile = resolveModelProfile(selectedProject, selectedBucket);
   const effectiveProfile = resolveModelProfile(
     selectedProject,
     selectedBucket,
@@ -295,41 +293,30 @@ export function SpawnDialog({
             Effective: {agentLabel(effectiveAgent.agent)} · {effectiveAgent.source === "explicit" ? "this spawn override" : `${effectiveAgent.source} default`}
           </span>
         </label>
-        {state.modelProfiles.size > 0 && (
         <label className="field">
           <span className="field-label">model profile</span>
-          {/* An explicit name keeps profile names, which are user data,
-              out of this control's accessible name. */}
           <select
             aria-label="model profile"
+            className="spawn-profile-select"
             value={profileOverride}
             onChange={(e) => setProfileOverride(e.target.value)}
             data-testid="spawn-model-profile"
           >
-            <option value="">
-              {inheritedProfile
-                ? `${state.modelProfiles.get(inheritedProfile.profileId.toString())?.name ?? `profile ${inheritedProfile.profileId}`} — ${inheritedProfile.source} default`
-                : "agent account — no profile"}
-            </option>
+            <option value="">N/A (harness default)</option>
             {[...state.modelProfiles.values()]
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((profile) => (
                 <option key={profile.id.toString()} value={profile.id.toString()}>
-                  {profile.name} — covers {coveredAgents(profile, state.agentDialects).map(agentLabel).join(", ") || "no agent"}
+                  {profile.name}
                 </option>
               ))}
           </select>
-          <span className="field-note" data-testid="effective-model-profile">
-            {!effectiveProfileRecord
-              ? `Effective: ${agentLabel(effectiveAgent.agent)}'s own account`
-              : profileEndpoint
-                ? `Effective: ${effectiveProfileRecord.name} · ${profileEndpoint.model}${effectiveProfile?.source === "explicit" ? " · this spawn override" : ` · ${effectiveProfile?.source} default`}`
-                : profileApplies(effectiveAgent.agent, state.agentDialects)
-                  ? `${effectiveProfileRecord.name} has no endpoint ${agentLabel(effectiveAgent.agent)} can use — this spawn will be rejected`
-                  : `Effective: ${agentLabel(effectiveAgent.agent)}'s own account — no profile applies to it`}
-          </span>
+          {effectiveProfileRecord && !profileEndpoint && profileApplies(effectiveAgent.agent, state.agentDialects) && (
+            <span className="field-warn" data-testid="profile-incompatible">
+              {agentLabel(effectiveAgent.agent)} cannot use this profile
+            </span>
+          )}
         </label>
-        )}
         <label className="field">
           <span className="field-label">role</span>
           <select value={role} onChange={(e) => { const next=Number(e.target.value) as SessionRole; setRole(next); if(next===SessionRole.SUPERVISOR)setItemsApi(true); }}>

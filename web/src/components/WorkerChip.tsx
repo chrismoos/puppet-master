@@ -15,6 +15,17 @@ export function WorkerChip({ worker }: { worker: Worker }) {
   );
 }
 
+export function ProfileChip({ name }: { name: string }) {
+  return (
+    <span className="profile-chip" title={name}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 2.2 13.2 5.1v5.8L8 13.8 2.8 10.9V5.1zM8 8.1 13.2 5.1M8 8.1 2.8 5.1M8 8.1v5.7" />
+      </svg>
+      <span className="profile-chip-name">{name}</span>
+    </span>
+  );
+}
+
 export function UnavailableWorkerChip({ workerId }: { workerId: bigint }) {
   const local = workerId === LOCAL_WORKER_ID;
   return (

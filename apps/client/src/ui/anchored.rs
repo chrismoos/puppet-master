@@ -21,6 +21,7 @@ pub struct Anchored<'a, Message> {
     placement: Placement,
     gap: f32,
     margin: f32,
+    on_press_outside: Option<Message>,
 }
 
 pub fn anchored<'a, Message>(
@@ -35,6 +36,7 @@ pub fn anchored<'a, Message>(
         placement,
         gap,
         margin: 0.0,
+        on_press_outside: None,
     }
 }
 
@@ -44,6 +46,17 @@ impl<Message> Anchored<'_, Message> {
         self.margin = margin;
         self
     }
+
+    /// A press that misses the menu publishes this and does not reach the card under it.
+    pub fn on_press_outside(mut self, message: Message) -> Self {
+        self.on_press_outside = Some(message);
+        self
+    }
+}
+
+/// Whether a press misses both the open menu and the trigger that owns it.
+pub fn press_misses(menu: Rectangle, trigger: Rectangle, point: Point) -> bool {
+    !menu.contains(point) && !trigger.contains(point)
 }
 
 /// The popover's origin for a trigger and popover size inside `viewport`.
@@ -67,7 +80,7 @@ pub fn place(
     )
 }
 
-impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchored<'_, Message> {
+impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Anchored<'_, Message> {
     fn children(&self) -> Vec<Tree> {
         let mut children = vec![Tree::new(&self.trigger)];
         if let Some(popover) = &self.popover {
@@ -191,6 +204,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchored<'_, Mess
             viewport,
             translation,
         );
+        let dismiss = self.on_press_outside.clone();
         let popover = match (&mut self.popover, children.next()) {
             (Some(popover), Some(tree)) => Some(overlay::Element::new(Box::new(Popover {
                 popover,
@@ -199,6 +213,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Anchored<'_, Mess
                 placement: self.placement,
                 gap: self.gap,
                 margin: self.margin,
+                dismiss,
             }))),
             _ => None,
         };
@@ -216,9 +231,12 @@ struct Popover<'a, 'b, Message> {
     placement: Placement,
     gap: f32,
     margin: f32,
+    dismiss: Option<Message>,
 }
 
-impl<Message> overlay::Overlay<Message, iced::Theme, iced::Renderer> for Popover<'_, '_, Message> {
+impl<Message: Clone> overlay::Overlay<Message, iced::Theme, iced::Renderer>
+    for Popover<'_, '_, Message>
+{
     fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
         let node = self.popover.as_widget_mut().layout(
             self.tree,
@@ -264,6 +282,20 @@ impl<Message> overlay::Overlay<Message, iced::Theme, iced::Renderer> for Popover
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
+        // A press that misses the menu is the menu's, so it does not also press the card under it.
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+            if let Some(message) = self.dismiss.clone() {
+                let missed = cursor
+                    .position()
+                    .is_some_and(|point| press_misses(layout.bounds(), self.trigger, point));
+                if missed {
+                    shell.publish(message);
+                    shell.capture_event();
+                    shell.request_redraw();
+                    return;
+                }
+            }
+        }
         self.popover.as_widget_mut().update(
             self.tree,
             event,
@@ -303,7 +335,7 @@ impl<Message> overlay::Overlay<Message, iced::Theme, iced::Renderer> for Popover
     }
 }
 
-impl<'a, Message: 'a> From<Anchored<'a, Message>> for Element<'a, Message> {
+impl<'a, Message: Clone + 'a> From<Anchored<'a, Message>> for Element<'a, Message> {
     fn from(anchored: Anchored<'a, Message>) -> Self {
         Element::new(anchored)
     }
@@ -339,5 +371,14 @@ mod tests {
             Size::new(1280.0, 800.0),
         );
         assert_eq!(origin, Point::new(8.0, 609.0));
+    }
+
+    #[test]
+    fn a_press_outside_the_menu_and_its_trigger_dismisses_it() {
+        let menu = Rectangle::new(Point::new(10.0, 40.0), Size::new(120.0, 80.0));
+        let trigger = Rectangle::new(Point::new(10.0, 10.0), Size::new(80.0, 24.0));
+        assert!(press_misses(menu, trigger, Point::new(200.0, 20.0)));
+        assert!(!press_misses(menu, trigger, Point::new(20.0, 50.0)));
+        assert!(!press_misses(menu, trigger, Point::new(20.0, 16.0)));
     }
 }

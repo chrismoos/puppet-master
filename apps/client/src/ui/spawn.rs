@@ -34,7 +34,6 @@ pub struct Draft {
     /// Whether the draft shows as the full dialog rather than the ＋ popover.
     pub dialog: bool,
     pub chip_menu: Option<Chip>,
-    pub default_project: u64,
     pub bucket: u64,
     pub project: u64,
     pub host: u64,
@@ -88,6 +87,17 @@ fn select_with_placeholder<'a>(
     field: Field,
     placeholder: &str,
 ) -> Element<'a, Message> {
+    select_colored(d, choices, id, field, placeholder, "bright")
+}
+
+fn select_colored<'a>(
+    d: design::Design,
+    choices: Vec<Choice>,
+    id: &str,
+    field: Field,
+    placeholder: &str,
+    text: &str,
+) -> Element<'a, Message> {
     /// Chromium lays a 13px select out with a `normal` line of 19px.
     const SELECT_LINE: f32 = 19.0;
     let selected = choices.iter().find(|c| c.id == id).cloned();
@@ -101,7 +111,14 @@ fn select_with_placeholder<'a>(
     .width(iced::Fill)
     .placeholder(placeholder)
     .handle(iced::widget::pick_list::Handle::None)
-    .style(design::field_select)
+    .style({
+        let text = text.to_string();
+        move |theme, status| {
+            let mut style = design::field_select(theme, status);
+            style.text_color = design::Design::of(theme).color(&text);
+            style
+        }
+    })
     .menu_style(design::menu);
     iced::widget::stack![
         list,
@@ -128,7 +145,6 @@ impl App {
         self.ui.spawn = Draft {
             bucket: bucket_id,
             project,
-            default_project: project,
             host,
             directory: self.default_spawn_cwd(project, host),
             supervisor: true,
@@ -147,7 +163,6 @@ impl App {
             dialog: true,
             bucket: bucket_id,
             project,
-            default_project: project,
             host,
             directory: self.default_spawn_cwd(project, host),
             permission: "inherit".into(),
@@ -512,7 +527,6 @@ const CLOSE_INSET: f32 = 6.0;
 const SENTENCE_SIZE: f32 = 12.5;
 const SENTENCE_LINE: f32 = 2.1;
 const CHIP_PADDING: [f32; 2] = [1.0, 7.0];
-const CHIP_MARGIN: f32 = 2.0;
 const CHIP_CARET_SIZE: f32 = 10.0;
 const RADIO_DOT_SIZE: f32 = 10.0;
 const FOLD_SIZE: f32 = 11.5;
@@ -616,27 +630,21 @@ fn inherited_agent(app: &App) -> (&'static str, &'static str) {
 
 fn chip_style(
     d: design::Design,
-    changed: bool,
 ) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style {
     move |_, status| {
         let hovered = matches!(
             status,
             iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
         );
-        let (text, background, border) = if changed {
-            (
-                d.color("blue"),
-                design::mix(d.color("blue"), 12.0),
-                design::mix(d.color("blue"), 40.0),
-            )
-        } else {
-            (d.color("text"), d.color("panel"), d.color("line"))
-        };
         iced::widget::button::Style {
-            background: Some(background.into()),
-            text_color: text,
+            background: Some(d.color("panel").into()),
+            text_color: d.color("text"),
             border: iced::Border {
-                color: if hovered { d.color("blue") } else { border },
+                color: if hovered {
+                    d.color("blue")
+                } else {
+                    d.color("line")
+                },
                 width: 1.0,
                 radius: d.px("radius-chip").into(),
             },
@@ -645,28 +653,45 @@ fn chip_style(
     }
 }
 
+fn spawn_slot<'a>(
+    d: design::Design,
+    label: &str,
+    control: Element<'a, Message>,
+) -> Element<'a, Message> {
+    column![
+        txt(d, d.label(label), 11.0).color(d.color("muted")),
+        control,
+    ]
+    .spacing(4)
+    .width(iced::Fill)
+    .into()
+}
+
 fn chip<'a>(
     app: &App,
     key: Chip,
     label: String,
-    changed: bool,
     options: Vec<(String, bool, Message)>,
 ) -> Element<'a, Message> {
-    use iced::widget::{rich_text, text::Span};
     let d = app.ui.design;
     let line = iced::widget::text::LineHeight::Absolute((SENTENCE_SIZE * SENTENCE_LINE).into());
-    let face = rich_text([
-        Span::<'static, ()>::new(label),
-        Span::new(" ▾")
-            .size(CHIP_CARET_SIZE)
-            .color(d.color("muted")),
-    ])
-    .size(SENTENCE_SIZE)
-    .font(d.font())
-    .line_height(line);
-    let trigger = iced::widget::button(face)
+    let face = row![
+        txt(d, label, SENTENCE_SIZE)
+            .font(d.font())
+            .line_height(line)
+            .width(iced::Fill),
+        txt(d, "▾", CHIP_CARET_SIZE)
+            .color(d.color("muted"))
+            .line_height(line),
+    ]
+    .spacing(8)
+    .align_y(iced::Center)
+    .width(iced::Fill);
+    // Plain buttons are skipped by focus, which left the profile select first.
+    let trigger = super::controls::button(face)
+        .width(iced::Fill)
         .padding(design::inside_border(CHIP_PADDING, 1.0))
-        .style(chip_style(d, changed))
+        .style(chip_style(d))
         .on_press(Message::Ui(Action::SpawnChip(key)));
     let open = app.ui.spawn.chip_menu == Some(key);
     let menu = open.then(|| {
@@ -680,12 +705,13 @@ fn chip<'a>(
         super::popover::frame(d, width, items)
     });
     super::anchored::anchored(
-        iced::widget::container(trigger).padding([0.0, CHIP_MARGIN]),
+        iced::widget::container(trigger).width(iced::Fill),
         menu,
         super::anchored::Placement::BelowStart,
         POPOVER_GAP,
     )
     .margin(POPOVER_MARGIN)
+    .on_press_outside(Message::Ui(Action::DismissSpawnChip))
     .into()
 }
 
@@ -786,7 +812,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
             "worker"
         }
         .into(),
-        !draft.supervisor,
         vec![
             (
                 "worker".into(),
@@ -804,7 +829,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
         app,
         Chip::Project,
         project.map_or_else(|| "project".into(), |p| p.name.clone()),
-        draft.project != draft.default_project,
         projects
             .iter()
             .map(|p| {
@@ -820,7 +844,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
         app,
         Chip::Host,
         host_label,
-        draft.host != app.project_default_host(draft.project, draft.bucket),
         workers
             .iter()
             .map(|w| {
@@ -854,29 +877,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
         app,
         Chip::Agent,
         agent_label(effective).into(),
-        !draft.agent.is_empty(),
         agent_options,
     );
-    let word = |text: &'static str| -> Element<'_, Message> {
-        txt(d, text, SENTENCE_SIZE)
-            .line_height(iced::widget::text::LineHeight::Absolute(
-                (SENTENCE_SIZE * SENTENCE_LINE).into(),
-            ))
-            .color(d.color("text"))
-            .into()
-    };
-    let sentence = row![
-        role,
-        word(" in "),
-        project_chip,
-        word(" on "),
-        host_chip,
-        word(" as "),
-        agent_chip
+    let form = column![
+        txt(d, "New session", 13.0)
+            .font(d.weight(iced::font::Weight::Semibold))
+            .color(d.color("bright")),
+        row![spawn_slot(d, "Role", role), spawn_slot(d, "Project", project_chip)].spacing(12),
+        row![spawn_slot(d, "Worker", host_chip), spawn_slot(d, "Agent", agent_chip)].spacing(12),
+        profile_field(app),
     ]
-    .align_y(iced::Center)
-    .wrap();
-    let mut body = column![sentence];
+    .spacing(10);
+    let mut body = column![form];
     let note = |text: String, color: &str| -> Element<'_, Message> {
         iced::widget::container(txt(d, text, NOTE_SIZE).color(d.color(color)))
             .padding(iced::Padding {
@@ -962,7 +974,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             if draft.advanced {
                 "▴ fewer options"
             } else {
-                "▾ permissions, profile, directory"
+                "▾ permissions and directory"
             },
             FOLD_SIZE,
         )
@@ -1092,14 +1104,11 @@ fn spawn_button<'a>(app: &App, busy: bool, enabled: bool) -> Element<'a, Message
     .into()
 }
 
-/// `.spawn-pop-more`: the fields behind "permissions, profile, directory".
+/// `.spawn-pop-more`: the fields behind "permissions and directory".
 fn more(app: &App) -> Element<'_, Message> {
     let d = app.ui.design;
     let draft = &app.ui.spawn;
     let mut fields = column![permission_field(app)].spacing(MORE_GAP);
-    if let Some(profiles) = profile_field(app) {
-        fields = fields.push(profiles);
-    }
     fields = fields
         .push(directory_field(app))
         .push(title_field(app))
@@ -1196,24 +1205,75 @@ fn permission_field(app: &App) -> iced::widget::Column<'_, Message> {
     permission
 }
 
-fn profile_field(app: &App) -> Option<iced::widget::Column<'_, Message>> {
+fn profile_field(app: &App) -> iced::widget::Column<'_, Message> {
     let d = app.ui.design;
-    if app.data.models.is_empty() {
-        return None;
-    }
-    let mut profiles = vec![choice(0, "agent account — no profile")];
+    let mut profiles = vec![choice(0, "N/A (harness default)")];
     let mut models: Vec<_> = app.data.models.values().collect();
     models.sort_by(|a, b| locale_order(&a.name, &b.name));
     profiles.extend(models.into_iter().map(|m| choice(m.id, &m.name)));
-    Some(field(
+    let mut column = field(
         d,
-        "model profile",
+        "Model profile",
         select(
             d,
             profiles,
             &app.ui.spawn.profile.to_string(),
             Field::Profile,
         ),
+    );
+    if let Some(reason) = profile_rejection(app) {
+        column = column.push(txt(d, reason, NOTE_SIZE).color(d.color("red")));
+    }
+    column
+}
+
+fn profile_rejection(app: &App) -> Option<String> {
+    let draft = &app.ui.spawn;
+    let project = app.projects.get(&draft.project);
+    let bucket = project
+        .and_then(|project| app.buckets.get(&project.bucket_id))
+        .or_else(|| app.buckets.get(&draft.bucket));
+    let id = if draft.profile != 0 {
+        Some(draft.profile)
+    } else {
+        project
+            .and_then(|project| project.model_profile_id)
+            .or(bucket.and_then(|bucket| bucket.model_profile_id))
+    }?;
+    let profile = app.data.models.get(&id)?;
+    let agent_id = if draft.agent.is_empty() {
+        inherited_agent(app).0
+    } else {
+        draft.agent.as_str()
+    };
+    let agent = match agent_id {
+        "codex" => pm_protocol::domain::AgentKind::Codex,
+        "gemini" => pm_protocol::domain::AgentKind::Gemini,
+        "opencode" => pm_protocol::domain::AgentKind::OpenCode,
+        "antigravity" => pm_protocol::domain::AgentKind::Antigravity,
+        "grok" => pm_protocol::domain::AgentKind::Grok,
+        _ => pm_protocol::domain::AgentKind::ClaudeCode,
+    };
+    let spoken = app
+        .data
+        .agent_dialects
+        .iter()
+        .find(|entry| entry.agent == agent)
+        .map(|entry| entry.dialects.as_slice())
+        .unwrap_or(&[]);
+    if spoken.is_empty()
+        || spoken.iter().any(|dialect| {
+            profile
+                .endpoints
+                .iter()
+                .any(|endpoint| endpoint.dialect == *dialect)
+        })
+    {
+        return None;
+    }
+    Some(format!(
+        "{} cannot use this profile",
+        agent_label(agent_id)
     ))
 }
 
@@ -1413,9 +1473,7 @@ pub fn dialog(app: &App) -> Element<'_, Message> {
             .push(note(effective))
             .into(),
     );
-    if let Some(profiles) = profile_field(app) {
-        fields.push(profiles.into());
-    }
+    fields.push(profile_field(app).into());
     let roles = vec![
         choice("worker", "Worker — execute tasks in this project"),
         choice(
@@ -1565,6 +1623,18 @@ fn install_panel(app: &App) -> Option<Element<'_, Message>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_press_outside_a_chip_menu_closes_it_and_leaves_the_card_open() {
+        use super::super::state::{Action, Overlay};
+        use super::Chip;
+        let mut app = crate::App::boot().0;
+        app.ui.overlay = Some(Overlay::Spawn(7));
+        app.ui.spawn.chip_menu = Some(Chip::Role);
+        let _ = app.ui_update(Action::DismissSpawnChip);
+        assert!(app.ui.spawn.chip_menu.is_none());
+        assert!(matches!(app.ui.overlay, Some(Overlay::Spawn(7))));
+    }
+
     #[test]
     fn missing_agent_waits_for_confirmation_before_requesting_install() {
         use super::super::state::{Action, Overlay, Request};

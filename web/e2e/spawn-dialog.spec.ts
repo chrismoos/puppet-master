@@ -100,7 +100,7 @@ test("the bucket (+) commits the picked project's working directory immediately"
 
   const pop = page.locator(".spawn-pop");
   await expect(pop.locator('[data-chip="project"]')).toHaveText(projectName!);
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await expect(pop.locator(".dirpicker input")).toHaveValue(projectPath!);
   await expect.poll(() => page.evaluate(() =>
     (window as Window & { __initialSpawnCwd?: string }).__initialSpawnCwd,
@@ -161,10 +161,10 @@ test("remote cwd override directs one Supervisor spawn and leaves the project de
   await openSpawn(page, projectName);
   await pop.locator('[data-chip="role"]').click();
   await page.getByRole("menuitemradio", { name: "worker", exact: true }).click();
-  await expect(pop).toContainText("worker in");
+  await expect(pop.locator('[data-chip="role"]')).toHaveText("worker");
   await pop.locator('[data-chip="agent"]').click();
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await expect(pop.locator(".dirpicker input")).toHaveValue(projectPath);
   const title = pop.getByLabel("title (optional)");
   await title.fill("remote default cwd");
@@ -183,10 +183,11 @@ test("remote cwd override directs one Supervisor spawn and leaves the project de
 
   // Supervisor spawn from the bucket ＋ with an explicit directory override.
   await page.locator('.sb-bucket-row [title^="new session in "]').first().click();
-  await expect(pop).toContainText("supervisor in");
+  await expect(pop).toContainText("New session");
+  await expect(pop.locator('[data-chip="role"]')).toHaveText("supervisor");
   await pop.locator('[data-chip="project"]').click();
   await page.getByRole("menuitemradio", { name: projectName, exact: true }).click();
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await pop.locator(".dirpicker input").fill(isolatedDaemon.explicitCwd);
   await pop.getByLabel("title (optional)").fill("remote supervisor override");
   await pop.locator('[data-chip="agent"]').click();
@@ -213,7 +214,7 @@ test("remote cwd override directs one Supervisor spawn and leaves the project de
   await page.reload();
   await logIn(page, { minimumSessions: 4 });
   await openSpawn(page, projectName);
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await expect(pop.locator(".dirpicker input")).toHaveValue(projectPath);
   await pop.getByLabel("title (optional)").fill("remote after override");
   await pop.locator('[data-chip="agent"]').click();
@@ -233,7 +234,8 @@ test("the bucket (+) picks the role, folds the rest, and honors Esc and ✕", as
   await spawnButton.click();
 
   const pop = page.locator(".spawn-pop");
-  await expect(pop).toContainText("supervisor in");
+  await expect(pop).toContainText("New session");
+  await expect(pop.locator('[data-chip="role"]')).toHaveText("supervisor");
   await expect(spawnButton).toHaveAttribute("aria-expanded", "true");
   const projectChip = pop.locator('[data-chip="project"]');
   await expect(projectChip).toHaveText(/.+/);
@@ -241,7 +243,7 @@ test("the bucket (+) picks the role, folds the rest, and honors Esc and ✕", as
 
   // A supervisor's APIs are fixed, so it has no items-API checkbox; a worker
   // keeps one in the fold, and switching the role brings it back.
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await expect(pop.getByText("permission mode")).toBeVisible();
   await expect(pop.getByText("starting prompt (optional)")).toBeVisible();
   await expect(pop.locator(".spawn-items-api")).toHaveCount(0);
@@ -264,7 +266,7 @@ test("the bucket (+) picks the role, folds the rest, and honors Esc and ✕", as
   await openSpawn(page);
   await expect(pop.locator('[data-chip="role"]')).toHaveText("supervisor");
   await expect(pop.locator('[data-chip="project"]')).toHaveCount(1);
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await expect(pop.locator(".spawn-items-api")).toHaveCount(0);
   await pop.getByRole("button", { name: "dismiss" }).click();
   await expect(pop).toBeHidden();
@@ -319,14 +321,22 @@ test("no chip menu escapes the window, at any width", async ({
 
       const box = await menu.evaluate((element) => {
         const rect = element.getBoundingClientRect();
-        return { left: rect.left, right: rect.right, width: rect.width };
+        return {
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+          overflow: element.scrollWidth - element.clientWidth,
+        };
       });
+      const chipWidth = await chipButton.evaluate((element) => element.getBoundingClientRect().width);
 
       expect(box.left, `${chip} menu at ${width}px is off the left`).toBeGreaterThanOrEqual(0);
       expect(box.right, `${chip} menu at ${width}px is off the right`).toBeLessThanOrEqual(width);
       // A menu clamped into a sliver would satisfy the bounds above while
-      // being useless, so it must keep its full width.
-      expect(box.width, `${chip} menu at ${width}px was squashed`).toBeGreaterThan(200);
+      // being useless, so it must be as wide as its chip and show all of its content.
+      expect(box.width, `${chip} menu at ${width}px is narrower than its chip`)
+        .toBeGreaterThanOrEqual(chipWidth - 1);
+      expect(box.overflow, `${chip} menu at ${width}px cuts off its content`).toBeLessThanOrEqual(1);
 
       await chipButton.click();
     }

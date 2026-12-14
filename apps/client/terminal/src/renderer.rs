@@ -10,7 +10,7 @@ use crate::gpu as wgpu;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::atlas::{Atlas, ATLAS_SIZE};
+use crate::atlas::{Atlas, Ink, ATLAS_SIZE};
 use crate::font::{CellMetrics, Face, Fonts};
 use crate::pointer::Scrollbar;
 use crate::vt::{style, CursorShape, Frame, Rgb};
@@ -153,6 +153,7 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     rect_pipeline: wgpu::RenderPipeline,
     glyph_pipeline: wgpu::RenderPipeline,
+    color_glyph_pipeline: wgpu::RenderPipeline,
     cut_pipeline: wgpu::RenderPipeline,
     /// The theme's selection highlight, or swapped colors without one.
     selection: Option<Tint>,
@@ -166,9 +167,11 @@ pub struct Renderer {
     hole_items: Vec<RectInstance>,
     backgrounds: Instances,
     glyphs: Instances,
+    color_glyphs: Instances,
     overlays: Instances,
     background_items: Vec<RectInstance>,
     glyph_items: Vec<GlyphInstance>,
+    color_glyph_items: Vec<GlyphInstance>,
     overlay_items: Vec<RectInstance>,
 }
 
@@ -225,6 +228,16 @@ impl Renderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -299,6 +312,14 @@ impl Renderer {
             &glyph_attributes,
             Some(wgpu::BlendState::ALPHA_BLENDING),
         );
+        let color_glyph_pipeline = pipeline(
+            "terminal color glyphs",
+            "glyph_vs",
+            "color_glyph_fs",
+            std::mem::size_of::<GlyphInstance>() as u64,
+            &glyph_attributes,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
         // Writes its color as is, so a hole is fully transparent.
         let cut_pipeline = pipeline(
             "terminal holes",
@@ -311,6 +332,7 @@ impl Renderer {
         Renderer {
             backgrounds: Instances::new::<RectInstance>(&device, "terminal backgrounds"),
             glyphs: Instances::new::<GlyphInstance>(&device, "terminal glyphs"),
+            color_glyphs: Instances::new::<GlyphInstance>(&device, "terminal color glyphs"),
             overlays: Instances::new::<RectInstance>(&device, "terminal overlays"),
             holes: Instances::new::<RectInstance>(&device, "terminal holes"),
             cut_pipeline,
@@ -332,8 +354,10 @@ impl Renderer {
             sampler,
             rect_pipeline,
             glyph_pipeline,
+            color_glyph_pipeline,
             background_items: Vec::new(),
             glyph_items: Vec::new(),
+            color_glyph_items: Vec::new(),
             overlay_items: Vec::new(),
         }
     }
@@ -345,7 +369,8 @@ impl Renderer {
         atlas: &Atlas,
         sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
-        let view = atlas.view();
+        let mask = atlas.mask_view();
+        let color = atlas.color_view();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terminal bind group"),
             layout,
@@ -356,11 +381,15 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(&mask),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&color),
                 },
             ],
         })
@@ -518,6 +547,8 @@ impl Renderer {
             .upload(&self.device, &self.queue, &self.background_items);
         self.glyphs
             .upload(&self.device, &self.queue, &self.glyph_items);
+        self.color_glyphs
+            .upload(&self.device, &self.queue, &self.color_glyph_items);
         self.overlays
             .upload(&self.device, &self.queue, &self.overlay_items);
         self.holes
@@ -572,6 +603,11 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.glyphs.buffer.slice(..));
                 pass.draw(0..4, 0..self.glyph_items.len() as u32);
             }
+            if !self.color_glyph_items.is_empty() {
+                pass.set_pipeline(&self.color_glyph_pipeline);
+                pass.set_vertex_buffer(0, self.color_glyphs.buffer.slice(..));
+                pass.draw(0..4, 0..self.color_glyph_items.len() as u32);
+            }
             if !self.overlay_items.is_empty() {
                 pass.set_pipeline(&self.rect_pipeline);
                 pass.set_vertex_buffer(0, self.overlays.buffer.slice(..));
@@ -608,6 +644,7 @@ impl Renderer {
     fn build(&mut self, frame: &Frame, padding: f32) {
         self.background_items.clear();
         self.glyph_items.clear();
+        self.color_glyph_items.clear();
         self.overlay_items.clear();
         let CellMetrics {
             width: cw,
@@ -662,21 +699,11 @@ impl Renderer {
                         let (pen, phase) = crate::font::subpixel(left);
                         let key = self.fonts.key_for(face, first);
                         let id = self.fonts.glyph_id(key, first);
-                        if let Some(placed) =
+                        if let Some(ink) =
                             self.atlas
                                 .glyph(&self.queue, &mut self.fonts, key, id, phase)
                         {
-                            let size = ATLAS_SIZE as f32;
-                            self.glyph_items.push(GlyphInstance {
-                                origin: [
-                                    pen + placed.left as f32,
-                                    top + baseline - placed.top as f32,
-                                ],
-                                size: [placed.width as f32, placed.height as f32],
-                                uv_origin: [placed.x as f32 / size, placed.y as f32 / size],
-                                uv_size: [placed.width as f32 / size, placed.height as f32 / size],
-                                color: color(fg, alpha),
-                            });
+                            self.push_glyph(ink, pen, top + baseline, color(fg, alpha));
                         }
                     }
                 }
@@ -814,7 +841,6 @@ impl Renderer {
                     1.0
                 };
                 let origin = padding + f32::from(start) * cw;
-                let size = ATLAS_SIZE as f32;
                 for glyph in glyphs {
                     let column = cells
                         .iter()
@@ -827,24 +853,31 @@ impl Renderer {
                         color(fg, alpha)
                     };
                     let (pen, phase) = crate::font::subpixel(origin + glyph.x * squeeze);
-                    if let Some(placed) =
+                    if let Some(ink) =
                         self.atlas
                             .glyph(&self.queue, &mut self.fonts, glyph.font, glyph.id, phase)
                     {
-                        self.glyph_items.push(GlyphInstance {
-                            origin: [
-                                pen + placed.left as f32,
-                                top + baseline - glyph.y - placed.top as f32,
-                            ],
-                            size: [placed.width as f32, placed.height as f32],
-                            uv_origin: [placed.x as f32 / size, placed.y as f32 / size],
-                            uv_size: [placed.width as f32 / size, placed.height as f32 / size],
-                            color: tint,
-                        });
+                        self.push_glyph(ink, pen, top + baseline - glyph.y, tint);
                     }
                 }
             }
             start = end;
+        }
+    }
+
+    fn push_glyph(&mut self, ink: Ink, pen: f32, baseline_y: f32, tint: [f32; 4]) {
+        let placed = ink.placed();
+        let size = ATLAS_SIZE as f32;
+        let instance = GlyphInstance {
+            origin: [pen + placed.left as f32, baseline_y - placed.top as f32],
+            size: [placed.width as f32, placed.height as f32],
+            uv_origin: [placed.x as f32 / size, placed.y as f32 / size],
+            uv_size: [placed.width as f32 / size, placed.height as f32 / size],
+            color: tint,
+        };
+        match ink {
+            Ink::Mask(_) => self.glyph_items.push(instance),
+            Ink::Color(_) => self.color_glyph_items.push(instance),
         }
     }
 

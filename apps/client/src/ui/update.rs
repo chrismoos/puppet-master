@@ -23,20 +23,39 @@ impl App {
         self.ui.commands.values().any(|tag| tag == key)
     }
     pub fn form_command(&mut self, key: &str, command: ClientMsg) {
-        if self.form_busy(key) {
+        self.form_commands(key, vec![command]);
+    }
+    pub fn form_commands(&mut self, key: &str, commands: Vec<ClientMsg>) {
+        if commands.is_empty() || self.form_busy(key) {
             return;
         }
-        let seq = self.backend.command(command);
-        self.ui.commands.insert(seq, key.into());
+        for command in commands {
+            let seq = self.backend.command(command);
+            self.ui.commands.insert(seq, key.into());
+        }
     }
     pub fn form_result(&mut self, seq: u64, result: &Result<Option<u64>, String>) {
         if let Some(key) = self.ui.commands.remove(&seq) {
             match result {
-                Ok(_) => self
-                    .ui
-                    .fields
-                    .retain(|field, _| !field.starts_with(&format!("{key}:"))),
-                Err(error) => self.status = error.clone(),
+                Ok(created) => {
+                    self.flush_model_profile(&key, *created);
+                    if !self.form_busy(&key) {
+                        self.ui
+                            .fields
+                            .retain(|field, _| !field.starts_with(&format!("{key}:")));
+                    }
+                }
+                Err(error) => {
+                    if self
+                        .ui
+                        .pending_profile
+                        .as_ref()
+                        .is_some_and(|pending| pending.key == key)
+                    {
+                        self.ui.pending_profile = None;
+                    }
+                    self.status = error.clone();
+                }
             }
         }
     }
@@ -983,6 +1002,7 @@ impl App {
             Action::SpawnChip(chip) => {
                 self.ui.spawn.chip_menu = (self.ui.spawn.chip_menu != Some(chip)).then_some(chip);
             }
+            Action::DismissSpawnChip => self.ui.spawn.chip_menu = None,
             Action::SpawnItemsApi(enabled) => self.ui.spawn.restrict_items_api = !enabled,
             Action::SpawnSubmit => self.submit_spawn(),
             Action::SpawnInstall => self.install_spawn_agent(),
@@ -1148,6 +1168,8 @@ impl App {
                     }
                     self.ui.directories.clear();
                     self.prepare_spawn(bucket);
+                    // A click hides the ring on the Role chip this card focuses.
+                    super::controls::keyboard_focus();
                 }
                 self.ui.overlay = Some(overlay);
             }

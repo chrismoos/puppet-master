@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use swash::scale::{image::Image, Render, ScaleContext, Source, StrikeWith};
+use swash::scale::{
+    image::{Content, Image},
+    Render, ScaleContext, Source, StrikeWith,
+};
 use swash::zeno::{Format, Vector};
 use swash::FontRef;
 
@@ -55,14 +58,48 @@ pub struct CellMetrics {
     pub baseline: f32,
 }
 
-/// One rasterized glyph: an alpha coverage bitmap and where it sits
-/// relative to the pen position on the baseline.
+/// One rasterized glyph and where it sits relative to the pen on the baseline.
 pub struct Glyph {
     pub width: u32,
     pub height: u32,
     pub left: i32,
     pub top: i32,
-    pub coverage: Vec<u8>,
+    pub image: GlyphImage,
+}
+
+/// Coverage is one alpha byte per pixel. Color is the glyph's own straight RGBA.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GlyphImage {
+    Mask(Vec<u8>),
+    Color(Vec<u8>),
+}
+
+impl GlyphImage {
+    pub fn bytes_per_row(&self, width: u32) -> u32 {
+        match self {
+            GlyphImage::Mask(_) => width,
+            GlyphImage::Color(_) => width.saturating_mul(4),
+        }
+    }
+}
+
+fn image_of(content: Content, width: u32, height: u32, data: Vec<u8>) -> Option<GlyphImage> {
+    let pixels = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?;
+    let (color, expected) = match content {
+        Content::Color => (true, pixels.checked_mul(4)?),
+        Content::Mask => (false, pixels),
+        Content::SubpixelMask => return None,
+    };
+    if data.len() != expected {
+        return None;
+    }
+    Some(if color {
+        GlyphImage::Color(data)
+    } else {
+        GlyphImage::Mask(data)
+    })
 }
 
 /// A font file a fallback glyph comes from, and the face within it.
@@ -487,15 +524,17 @@ impl Fonts {
         .format(Format::Alpha)
         .offset(Vector::new(offset, 0.0))
         .render(&mut scaler, id)?;
-        if image.placement.width == 0 || image.placement.height == 0 {
+        let width = image.placement.width;
+        let height = image.placement.height;
+        if width == 0 || height == 0 {
             return None;
         }
         Some(Glyph {
-            width: image.placement.width,
-            height: image.placement.height,
+            width,
+            height,
             left: image.placement.left,
             top: image.placement.top,
-            coverage: image.data,
+            image: image_of(image.content, width, height, image.data)?,
         })
     }
 }
@@ -547,8 +586,11 @@ mod tests {
         let m = fonts
             .rasterize(Face::Regular, 'M', 0.0)
             .expect("M has a glyph");
-        assert!(m.coverage.iter().any(|&a| a > 200));
-        assert_eq!(m.coverage.len(), (m.width * m.height) as usize);
+        let GlyphImage::Mask(coverage) = &m.image else {
+            panic!("a letter is a coverage glyph");
+        };
+        assert!(coverage.iter().any(|&a| a > 200));
+        assert_eq!(coverage.len(), (m.width * m.height) as usize);
         assert!(fonts.rasterize(Face::Regular, ' ', 0.0).is_none());
         assert!(fonts.rasterize(Face::Bold, 'M', 0.0).is_some());
     }
@@ -583,7 +625,20 @@ mod tests {
         let mut fonts = Fonts::new(13.0);
         let whole = fonts.rasterize(Face::Regular, 'l', 0.0).unwrap();
         let shifted = fonts.rasterize(Face::Regular, 'l', 0.5).unwrap();
-        assert_ne!(whole.coverage, shifted.coverage);
+        assert_ne!(whole.image, shifted.image);
         assert!((shifted.left - whole.left).abs() <= 1);
+    }
+
+    #[test]
+    fn a_color_glyph_keeps_four_bytes_per_pixel_and_a_mask_keeps_one() {
+        let color = image_of(Content::Color, 2, 2, vec![7; 16]).expect("rgba");
+        assert!(matches!(color, GlyphImage::Color(ref px) if px.len() == 16));
+        assert_eq!(color.bytes_per_row(2), 8);
+        let mask = image_of(Content::Mask, 2, 2, vec![9; 4]).expect("mask");
+        assert!(matches!(mask, GlyphImage::Mask(ref px) if px == &vec![9; 4]));
+        assert_eq!(mask.bytes_per_row(2), 2);
+        assert!(image_of(Content::Color, 2, 2, vec![7; 4]).is_none());
+        assert!(image_of(Content::Mask, 2, 2, vec![9; 16]).is_none());
+        assert!(image_of(Content::SubpixelMask, 2, 2, vec![1; 16]).is_none());
     }
 }

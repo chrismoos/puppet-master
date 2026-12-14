@@ -8,7 +8,7 @@ async function openSpawn(page: Page, title: string) {
   const pop = page.locator(".spawn-pop");
   await pop.locator('[data-chip="agent"]').click();
   await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-  await pop.getByRole("button", { name: /permissions, profile, directory/ }).click();
+  await pop.getByRole("button", { name: /permissions and directory/ }).click();
   await pop.getByLabel("title (optional)", { exact: true }).fill(title);
   await pop.getByRole("button", { name: /^spawn/ }).click();
   return pop;

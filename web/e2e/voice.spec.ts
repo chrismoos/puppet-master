@@ -2,6 +2,8 @@ import { createServer, type Server } from "node:http";
 import { AddressInfo } from "node:net";
 
 import { VOICE_ENABLED } from "../src/voice/enabled";
+import type { Page } from "@playwright/test";
+
 import { expect, test } from "./fixtures";
 import { apiHeaders, logIn } from "./support";
 
@@ -14,6 +16,23 @@ test.skip(!VOICE_ENABLED, "the topbar voice button is hidden");
  */
 
 const PROFILE = "voice-e2e";
+
+/** A custom Anthropic Messages profile pointed at the scripted model. */
+async function createVoiceProfile(page: Page, baseUrl: string) {
+  await page.goto(`${process.env.PM_E2E_BASE_URL!}#/settings/models`);
+  const panel = page.locator(".model-profiles");
+  await panel.getByRole("button", { name: "New profile" }).click();
+  const create = panel.getByRole("form", { name: "New profile" });
+  await create.getByLabel("Name", { exact: true }).fill(PROFILE);
+  await create.getByLabel("API key", { exact: true }).fill("placeholder-key");
+  await create.getByLabel("Endpoint").selectOption("custom");
+  await create.getByLabel("Model", { exact: true }).fill("scripted-model");
+  await create.getByLabel("Anthropic Messages").fill(baseUrl);
+  await create.getByRole("button", { name: "Save profile" }).click();
+  const profile = panel.locator(".model-profile").first();
+  await expect(profile).toContainText("· key set");
+  await expect(profile).toContainText("scripted-model");
+}
 
 /**
  * A speech endpoint returning real PCM16 bytes, so the browser's audio path
@@ -89,19 +108,7 @@ test("the voice panel answers a question typed into it", async ({
 
     // A profile carries the endpoint and the credential, so voice shares
     // the configuration every other model use already has.
-    await page.goto(`${base}#/settings/models`);
-    const panel = page.locator(".model-profiles");
-    await panel.getByLabel("Name", { exact: true }).fill(PROFILE);
-    await panel.getByLabel("API key", { exact: true }).fill("placeholder-key");
-    await panel.getByRole("button", { name: "Create profile" }).click();
-    const profile = page.locator(".model-profile").first();
-    await expect(profile).toBeVisible();
-    await profile.locator(".catalog-name").click();
-    const anthropic = profile.locator('.model-endpoint[data-dialect="anthropic-messages"]');
-    await anthropic.getByLabel("model", { exact: true }).fill("scripted-model");
-    await anthropic.getByLabel("base URL").fill(model.base);
-    await anthropic.getByRole("button", { name: "Add endpoint" }).click();
-    await expect(profile).toContainText("covers Claude");
+    await createVoiceProfile(page, model.base);
 
     const set = await page.request.put(`${base}/api/settings/voice.model.profile`, {
       headers,
@@ -189,19 +196,7 @@ test("rendered speech reaches the page and is scheduled for playback", async ({
     const headers = await apiHeaders(page);
     const base = process.env.PM_E2E_BASE_URL!;
 
-    await page.goto(`${base}#/settings/models`);
-    const panel = page.locator(".model-profiles");
-    await panel.getByLabel("Name", { exact: true }).fill(PROFILE);
-    await panel.getByLabel("API key", { exact: true }).fill("placeholder-key");
-    await panel.getByRole("button", { name: "Create profile" }).click();
-    const profile = page.locator(".model-profile").first();
-    await expect(profile).toBeVisible();
-    await profile.locator(".catalog-name").click();
-    const anthropic = profile.locator('.model-endpoint[data-dialect="anthropic-messages"]');
-    await anthropic.getByLabel("model", { exact: true }).fill("scripted-model");
-    await anthropic.getByLabel("base URL").fill(model.base);
-    await anthropic.getByRole("button", { name: "Add endpoint" }).click();
-    await expect(profile).toContainText("covers Claude");
+    await createVoiceProfile(page, model.base);
 
     for (const [key, value] of [
       ["voice.model.profile", PROFILE],

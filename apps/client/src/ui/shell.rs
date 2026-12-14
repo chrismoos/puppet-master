@@ -614,13 +614,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         container(content).style(design::background),
         sheet.is_some(),
     );
+    // Alert cards sit in the top-right over the sheet's close button, so they
+    // wait until the sheet is gone.
+    let show_alerts = sheet.is_none() && !app.ui.alerts.is_empty() && overlay.is_none();
     // The page stays the first layer whether or not alerts show, so an
     // arriving alert keeps its widget state, such as scroll positions.
     let mut layers = stack![base];
     if let Some(sheet) = sheet {
         layers = layers.push(sheet);
     }
-    if !app.ui.alerts.is_empty() && overlay.is_none() {
+    if show_alerts {
         layers = layers.push(super::alerts::view(app, !(app.ui.focus || review)));
     }
     let base: Element<_> = layers.into();
@@ -3475,6 +3478,9 @@ fn tabs(app: &App) -> Element<'_, Message> {
         if let Some(worker) = remote_worker(app, session_id) {
             actions = actions.push(container(sidebar_worker_chip(d, worker)).padding([0, 4]));
         }
+        if let Some(name) = session_profile_name(app, session_id) {
+            actions = actions.push(container(profile_chip(d, name)).padding([0, 4]));
+        }
         actions = actions.push(session_info_hover(app, session_id));
     }
     let scroll =
@@ -3497,6 +3503,44 @@ fn tabs(app: &App) -> Element<'_, Message> {
     .into()
 }
 /// The worker a session runs on when it is not the controller's own.
+fn session_profile_name(app: &App, session: u64) -> Option<String> {
+    let id = app.sessions.get(&session)?.model_profile_id?;
+    Some(
+        app.data
+            .models
+            .get(&id)
+            .map(|profile| profile.name.clone())
+            .unwrap_or_else(|| format!("profile {id}")),
+    )
+}
+
+fn profile_chip(d: Design, name: String) -> Element<'static, Message> {
+    container(
+        row![
+            Icon::Cube.svg(11.0, d.color("muted")),
+            container(
+                txt(d, name, 10.0)
+                    .wrapping(iced::widget::text::Wrapping::None)
+                    .color(d.color("muted")),
+            )
+            .max_width(110)
+            .clip(true),
+        ]
+        .spacing(5)
+        .align_y(iced::Center),
+    )
+    .padding([1, 6])
+    .style(move |_| container::Style {
+        border: Border {
+            color: d.color("line"),
+            width: 1.0,
+            radius: d.px("radius-chip").into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
 fn remote_worker(app: &App, session: u64) -> Option<&pm_protocol::domain::Worker> {
     let worker = app.sessions.get(&session)?.worker_id;
     (worker != pm_protocol::domain::LOCAL_WORKER_ID)

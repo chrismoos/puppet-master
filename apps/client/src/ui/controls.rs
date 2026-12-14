@@ -13,6 +13,11 @@ use iced::{
 /// browser's `:focus-visible` draws a focus ring.
 static KEYBOARD_MODALITY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The next programmatic focus draws its ring, which a click that opens a card would otherwise hide.
+pub(crate) fn keyboard_focus() {
+    KEYBOARD_MODALITY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn note_modality(event: &Event) {
     use std::sync::atomic::Ordering;
     match event {

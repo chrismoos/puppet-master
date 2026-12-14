@@ -971,6 +971,13 @@ impl App {
             && !(self.ui.search_open && (!self.ui.show_all_search_results || self.ui.collapsed))
     }
 
+    /// A sheet, menu, or search field covers the session, so a page under the
+    /// drawing must not take the click.
+    #[cfg(any(test, target_os = "macos"))]
+    fn page_clicks_go_to_the_app(&self) -> bool {
+        self.ui.overlay.is_some() || self.ui.search_open || self.ui.route.is_sheet()
+    }
+
     fn overlay_is_menu(&self) -> bool {
         use ui::state::Overlay;
         match &self.ui.overlay {
@@ -3245,7 +3252,7 @@ impl App {
             page_pane::clear_cover(page_pane::MENU_COVER);
         }
         #[cfg(target_os = "macos")]
-        page_pane::block_input(self.ui.overlay.is_some() || self.ui.search_open);
+        page_pane::block_input(self.page_clicks_go_to_the_app());
         #[cfg(target_os = "macos")]
         page_layering::set_backdrop(self.ui.design.color("bg"));
         #[cfg(any(target_arch = "wasm32", target_os = "macos", target_os = "linux"))]
@@ -3569,6 +3576,16 @@ mod terminal_lifecycle_tests {
         press(&mut app, keyboard::key::Named::Escape);
         assert_eq!(app.ui.route, ui::state::Route::Sessions);
         assert!(app.ui.overlay.is_none());
+    }
+
+    #[test]
+    fn a_settings_sheet_takes_clicks_that_would_otherwise_reach_a_page() {
+        let (mut app, _) = App::boot();
+        assert!(!app.page_clicks_go_to_the_app());
+        let _ = app.ui_update(ui::state::Action::Settings("models".into()));
+        assert!(app.page_clicks_go_to_the_app());
+        let _ = app.ui_update(ui::state::Action::Sessions);
+        assert!(!app.page_clicks_go_to_the_app());
     }
 
     #[test]

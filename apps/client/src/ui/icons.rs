@@ -15,6 +15,7 @@ pub enum Icon {
     ShowSessions,
     HideSessions,
     Worker,
+    Cube,
     Branch,
     Worktree,
     Supervisor,
@@ -53,6 +54,7 @@ impl Icon {
  Self::HideSessions=>"<path d='M12.5 3.5 8 8l4.5 4.5M7.5 3.5 3 8l4.5 4.5'/>",
 
  Self::Worker=>"<circle cx='8' cy='5' r='2.4'/><path d='M3.8 13c.5-2.4 2-3.6 4.2-3.6s3.7 1.2 4.2 3.6'/>",
+ Self::Cube=>"<path d='M8 2.2 13.2 5.1v5.8L8 13.8 2.8 10.9V5.1zM8 8.1 13.2 5.1M8 8.1 2.8 5.1M8 8.1v5.7'/>",
  Self::Worktree=>"<path d='M2 4h3l5 8h4M10 4h4'/>",
  Self::Branch=>"<circle cx='4' cy='3' r='1.5'/><circle cx='12' cy='3' r='1.5'/><circle cx='4' cy='13' r='1.5'/><path d='M4 4.5v7M12 4.5C12 8 4 5 4 9'/>",
  Self::Supervisor=>"<path d='M8 3v3m-4 6V9h8v3M4 12v1m8-1v1'/><circle cx='8' cy='2.5' r='1.4'/><circle cx='4' cy='13' r='1.4'/><circle cx='12' cy='13' r='1.4'/>",
