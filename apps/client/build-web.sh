@@ -2,7 +2,10 @@
 set -eu
 CLIENT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$CLIENT_DIR/../.." && pwd)
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/pm-client}"
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/pm-client}"
+mkdir -p "$CARGO_TARGET_DIR"
+CARGO_TARGET_DIR=$(CDPATH= cd -- "$CARGO_TARGET_DIR" && pwd)
+export CARGO_TARGET_DIR
 
 # Strip host checkout, target, Cargo, Rustup, and home paths from panic metadata
 # in the shipped WASM binary without sacrificing the incremental build cache.
