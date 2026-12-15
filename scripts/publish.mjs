@@ -1197,25 +1197,32 @@ function collectReleaseNotes(version, channelName, publishedAt) {
   }
 }
 
+export function releaseReview(version, changelogText, assembledNotes, { showChangelog = true, date = releaseDate } = {}) {
+  const sections = [];
+  if (showChangelog) sections.push(changelogPreview(changelogText, version, date));
+  sections.push(formatNotesPreview(version, assembledNotes, { notesDirLabel: "release-notes" }));
+  const hasNotes = assembledNotes.notes !== null;
+  return {
+    message: `\npublish: about to release ${version}\n\n${sections.join("\n\n")}\n\n`,
+    prompt: hasNotes
+      ? `release ${version} with these details? [y/N] `
+      : releaseConfirmPrompt(version, { hasNotes: false }),
+    noTtyError: hasNotes
+      ? "no terminal to confirm the release on; review the release details above and pass --yes (PUBLISH_FLAGS=--yes)"
+      : `no release notes found for ${version} and no terminal to confirm; add release-notes/v${version}.md or pass --yes (PUBLISH_FLAGS=--yes)`,
+  };
+}
+
 // Shows what a release will commit and notify and waits for a yes before any
 // gate or build runs. Without a terminal to ask on, only --yes lets it continue.
 function confirmRelease(version, changelogText, assembledNotes, { showChangelog = true } = {}) {
-  const sections = [];
-  if (showChangelog) sections.push(changelogPreview(changelogText, version, releaseDate));
-  sections.push(formatNotesPreview(version, assembledNotes, { notesDirLabel: "release-notes" }));
-  process.stderr.write(`\npublish: about to release ${version}\n\n${sections.join("\n\n")}\n\n`);
+  const { message, prompt, noTtyError } = releaseReview(version, changelogText, assembledNotes, {
+    showChangelog,
+    date: releaseDate,
+  });
+  process.stderr.write(message);
   if (yes) return;
-  const hasNotes = assembledNotes.notes !== null;
-  if (!isatty(0)) {
-    die(
-      hasNotes
-        ? "no terminal to confirm the release on; review the release details above and pass --yes (PUBLISH_FLAGS=--yes)"
-        : `no release notes found for ${version} and no terminal to confirm; add release-notes/v${version}.md or pass --yes (PUBLISH_FLAGS=--yes)`,
-    );
-  }
-  const prompt = hasNotes
-    ? `release ${version} with these details? [y/N] `
-    : releaseConfirmPrompt(version, { hasNotes: false });
+  if (!isatty(0)) die(noTtyError);
   const answer = readLine(prompt, { echo: true }).trim().toLowerCase();
   if (answer !== "y" && answer !== "yes") die(`stopped before releasing ${version}; nothing was changed`);
 }
@@ -1265,15 +1272,9 @@ async function publish() {
   requireVersionUnpublished(version);
   const publishedAt = new Date().toISOString();
   const assembledNotes = collectReleaseNotes(version, channel, publishedAt);
-  if (channel === null) {
-    confirmRelease(version, fileAt("HEAD", CHANGELOG), assembledNotes, { showChangelog: true });
-  } else if (assembledNotes.notes === null) {
-    confirmRelease(version, null, assembledNotes, { showChangelog: false });
-  } else {
-    process.stderr.write(
-      `\npublish: ${formatNotesPreview(version, assembledNotes, { notesDirLabel: "release-notes" })}\n\n`,
-    );
-  }
+  confirmRelease(version, channel === null ? fileAt("HEAD", CHANGELOG) : null, assembledNotes, {
+    showChangelog: channel === null,
+  });
   requireGreen();
   process.stderr.write(
     `publish: releasing ${version}${channel === null ? "" : ` on the ${channel} channel`}` +

@@ -29,6 +29,7 @@ import {
   readProtocolFrom,
   releaseBranchFor,
   releaseManifest,
+  releaseReview,
   remapRustFlags,
   servesSameContent,
   stableFromPreRelease,
@@ -653,4 +654,40 @@ test("findLeakedLocalPaths detects host home and checkout paths in binary bytes"
     findLeakedLocalPaths(leaked, { home: "/Users/dev", root: "/Users/dev/repo" }),
     ["/Users/dev"],
   );
+});
+
+test("releaseReview builds confirmation details for channel and stable releases", () => {
+  const channelWithNotes = releaseReview(
+    "0.11.4-dev.2",
+    null,
+    { notes: "- Fix updater prompt", recentNotes: [{ version: "0.11.4-dev.2", notes: "- Fix updater prompt" }] },
+    { showChangelog: false, date: "2026-12-14" },
+  );
+  assert.match(channelWithNotes.message, /publish: about to release 0\.11\.4-dev\.2/);
+  assert.doesNotMatch(channelWithNotes.message, /CHANGELOG\.md/);
+  assert.match(channelWithNotes.message, /- Fix updater prompt/);
+  assert.equal(channelWithNotes.prompt, "release 0.11.4-dev.2 with these details? [y/N] ");
+
+  const channelMissingNotes = releaseReview(
+    "0.11.4-dev.2",
+    null,
+    { notes: null, recentNotes: [] },
+    { showChangelog: false, date: "2026-12-14" },
+  );
+  assert.match(channelMissingNotes.message, /WARNING: no release notes found for 0\.11\.4-dev\.2/);
+  assert.equal(
+    channelMissingNotes.prompt,
+    "No release notes found for 0.11.4-dev.2. Continue without release notes? [y/N] ",
+  );
+  assert.match(channelMissingNotes.noTtyError, /no release notes found for 0\.11\.4-dev\.2/);
+
+  const stable = releaseReview(
+    "0.11.4",
+    `${CHANGELOG_TITLE}## Unreleased\n\n- [Web] Fix.\n\n${OLDER}`,
+    { notes: "- Curated", recentNotes: [{ version: "0.11.4", notes: "- Curated" }] },
+    { showChangelog: true, date: "2026-12-14" },
+  );
+  assert.match(stable.message, /CHANGELOG\.md will read:/);
+  assert.match(stable.message, /- Curated/);
+  assert.equal(stable.prompt, "release 0.11.4 with these details? [y/N] ");
 });
