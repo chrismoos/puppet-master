@@ -39,12 +39,19 @@ ditto -c -k --keepParent "$bundle" "$work/app.zip"
 notarize "$work/app.zip" >&2
 xcrun stapler staple "$bundle" >&2
 
+dist=${PM_CLIENT_DIST:-"$client_dir/dist"}
+mkdir -p "$dist"
+# Re-zip after stapling so the in-app updater downloads an archive whose bundle
+# already carries its notarization ticket.
+pkg_version=${PM_CLIENT_VERSION:-$version}
+zip="$dist/Puppet-Master-$pkg_version-aarch64-apple-darwin.zip"
+rm -f "$zip"
+ditto -c -k --keepParent "$bundle" "$zip"
+
 mkdir "$work/image"
 ditto "$bundle" "$work/image/Puppet Master.app"
 ln -s /Applications "$work/image/Applications"
-dist=${PM_CLIENT_DIST:-"$client_dir/dist"}
-mkdir -p "$dist"
-dmg="$dist/Puppet-Master-$version.dmg"
+dmg="$dist/Puppet-Master-$pkg_version.dmg"
 rm -f "$dmg"
 hdiutil create -volname "Puppet Master" -srcfolder "$work/image" -fs HFS+ -format UDZO "$dmg" >&2
 codesign --force --sign "$identity" --timestamp "$dmg" >&2

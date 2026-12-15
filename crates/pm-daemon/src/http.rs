@@ -36,6 +36,10 @@ const COOKIE_MAX_AGE_SECS: i64 = 30 * 24 * 60 * 60;
 const WORKSPACE_NAME_MAX_CHARS: usize = 80;
 const WORKSPACE_LAYOUT_MAX_BYTES: usize = 64 * 1024;
 
+const CACHE_CONTROL_IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const CACHE_CONTROL_REVALIDATE: &str = "no-cache";
+const ETAG_DIGEST_BYTES: usize = 16;
+
 #[cfg(not(debug_assertions))]
 use rust_embed::RustEmbed;
 
@@ -43,6 +47,11 @@ use rust_embed::RustEmbed;
 #[derive(RustEmbed)]
 #[folder = "../../web/dist"]
 struct UiAssets;
+
+#[cfg(not(debug_assertions))]
+#[derive(RustEmbed)]
+#[folder = "../../apps/client/web-dist"]
+struct NextUiAssets;
 
 /// Bounds a TLS handshake so a client that connects and goes quiet cannot
 /// hold a task forever.
@@ -339,6 +348,7 @@ fn dashboard_router(daemon: Arc<Daemon>) -> Router {
     Router::new()
         .merge(crate::connections::router())
         .route("/api/version", get(version))
+        .route("/api/version/check", post(check_version))
         .route("/api/me", get(me))
         .route("/api/setup", post(setup))
         .route("/api/login", post(login))
@@ -492,6 +502,9 @@ fn dashboard_router(daemon: Arc<Daemon>) -> Router {
                 crate::connections::MAX_HTTP_BODY_BYTES,
             )),
         )
+        .route("/next", get(next_redirect))
+        .route("/next/", get(next_static_assets))
+        .route("/next/{*path}", get(next_static_assets))
         .fallback(get(static_assets))
         .with_state(daemon)
 }
@@ -2652,20 +2665,45 @@ struct Credentials {
 /// advertisement; no auth required so clients can check compatibility
 /// before logging in.
 async fn version(State(daemon): State<Arc<Daemon>>) -> Response {
+    Json(version_json(&daemon)).into_response()
+}
+
+/// Triggers an immediate signed release manifest check on the daemon's
+/// configured channel, even when automatic background checks are turned off.
+async fn check_version(State(daemon): State<Arc<Daemon>>, headers: HeaderMap) -> Response {
+    if authed_identity(&daemon, &headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match crate::update::check_latest_once(&daemon.latest_release, daemon.release_channel()).await {
+        Ok(_) => Json(version_json(&daemon)).into_response(),
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": format!("{error:#}") })),
+        )
+            .into_response(),
+    }
+}
+
+fn version_json(daemon: &Daemon) -> serde_json::Value {
     // Push needs a relay to deliver through; the app reads this to know
     // whether registering an endpoint is worth anything.
     let push_configured = daemon.push_gateway_url().is_some();
-    Json(serde_json::json!({
+    let check_enabled = daemon.updates_check_enabled();
+    let latest = daemon.latest_release.get();
+    serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
         "gitRev": env!("PM_GIT_REV"),
         // The channel `pm update` on this host follows, which is what the
         // newest-version fields below are relative to.
         "channel": daemon.release_channel().unwrap_or(crate::update::STABLE_CHANNEL),
         "installationId": daemon.installation_id(),
+        "updateCheckEnabled": check_enabled,
         // What is published, not what will be installed: updating the
         // daemon would end every session it is holding.
-        "latestVersion": daemon.latest_release.get().map(|release| release.version),
+        "latestVersion": latest.as_ref().map(|release| release.version.clone()),
+        "latestPublishedAt": latest.as_ref().and_then(|release| release.published_at.clone()),
         "updateAvailable": daemon.latest_release.upgrade_available(),
+        "updateNotes": daemon.latest_release.update_notes(),
         // The poll runs every six hours, so the dashboard says how old
         // the answer above is rather than presenting it as current.
         "latestCheckedAtUnixMs": daemon.latest_release.checked_at_unix_ms(),
@@ -2696,8 +2734,7 @@ async fn version(State(daemon): State<Arc<Daemon>>) -> Response {
             "socketTickets": true,
             "push": push_configured,
         },
-    }))
-    .into_response()
+    })
 }
 
 /// The active forward mount, read-only: its name plus whichever value
@@ -4807,31 +4844,105 @@ fn schedule_worker_grace(daemon: &Arc<Daemon>, registration: &crate::daemon::Wor
     });
 }
 
-async fn static_assets(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    let candidate = if path.is_empty() { "index.html" } else { path };
-    let asset = load_ui_asset(candidate).await;
-    let asset = if asset.is_none() && !candidate.contains('.') {
-        load_ui_asset("index.html").await
+fn asset_etag(content: &[u8]) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, content);
+    format!("\"{}\"", hex::encode(&digest.as_ref()[..ETAG_DIGEST_BYTES]))
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers.get_all(header::IF_NONE_MATCH).iter().any(|value| {
+        value.to_str().is_ok_and(|raw| {
+            raw.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
+            })
+        })
+    })
+}
+
+fn asset_cache_control(resolved_path: &str) -> &'static str {
+    if resolved_path.starts_with("assets/") {
+        CACHE_CONTROL_IMMUTABLE
     } else {
-        asset
+        CACHE_CONTROL_REVALIDATE
+    }
+}
+
+fn asset_response(headers: &HeaderMap, resolved_path: &str, content: Vec<u8>) -> Response {
+    let etag = asset_etag(&content);
+    let cache_control = asset_cache_control(resolved_path);
+    if etag_matches(headers, &etag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, cache_control.to_string()),
+                (CROSS_ORIGIN_OPENER_POLICY, "same-origin".to_string()),
+            ],
+        )
+            .into_response();
+    }
+    let mime = mime_guess::from_path(resolved_path).first_or_octet_stream();
+    (
+        [
+            (header::CONTENT_TYPE, mime.as_ref().to_string()),
+            (header::ETAG, etag),
+            (header::CACHE_CONTROL, cache_control.to_string()),
+            // A preview can `window.open` the dashboard and keep the
+            // handle, which is a real same-origin window whatever the
+            // preview's own origin is. Severing the opener relationship
+            // is what stops it scripting the page that holds the token.
+            (CROSS_ORIGIN_OPENER_POLICY, "same-origin".to_string()),
+        ],
+        Body::from(content),
+    )
+        .into_response()
+}
+
+async fn next_redirect(uri: Uri) -> Response {
+    let location = match uri.query() {
+        Some(query) => format!("next/?{query}"),
+        None => "next/".to_string(),
+    };
+    (
+        StatusCode::PERMANENT_REDIRECT,
+        [(header::LOCATION, location)],
+    )
+        .into_response()
+}
+
+async fn next_static_assets(uri: Uri, headers: HeaderMap) -> Response {
+    let path = uri
+        .path()
+        .strip_prefix("/next/")
+        .unwrap_or("")
+        .trim_start_matches('/');
+    let candidate = if path.is_empty() { "index.html" } else { path };
+    let (resolved, asset) = match load_next_ui_asset(candidate).await {
+        Some(content) => (candidate, Some(content)),
+        None if !candidate.contains('.') => ("index.html", load_next_ui_asset("index.html").await),
+        None => (candidate, None),
     };
     match asset {
-        Some(content) => {
-            let mime = mime_guess::from_path(candidate).first_or_octet_stream();
-            (
-                [
-                    (header::CONTENT_TYPE, mime.as_ref().to_string()),
-                    // A preview can `window.open` the dashboard and keep the
-                    // handle, which is a real same-origin window whatever the
-                    // preview's own origin is. Severing the opener relationship
-                    // is what stops it scripting the page that holds the token.
-                    (CROSS_ORIGIN_OPENER_POLICY, "same-origin".to_string()),
-                ],
-                Body::from(content),
-            )
-                .into_response()
-        }
+        Some(content) => asset_response(&headers, resolved, content),
+        None => (
+            StatusCode::NOT_FOUND,
+            "not found (build the browser client with `./apps/client/build-web.sh`)",
+        )
+            .into_response(),
+    }
+}
+
+async fn static_assets(uri: Uri, headers: HeaderMap) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let candidate = if path.is_empty() { "index.html" } else { path };
+    let (resolved, asset) = match load_ui_asset(candidate).await {
+        Some(content) => (candidate, Some(content)),
+        None if !candidate.contains('.') => ("index.html", load_ui_asset("index.html").await),
+        None => (candidate, None),
+    };
+    match asset {
+        Some(content) => asset_response(&headers, resolved, content),
         None => (
             StatusCode::NOT_FOUND,
             "not found (build the web UI with `npm run build` in web/)",
@@ -4850,6 +4961,22 @@ async fn load_ui_asset(candidate: &str) -> Option<Vec<u8>> {
     let root = std::env::var_os("PM_WEB_ASSETS_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist"));
+    let path = debug_asset_path(&root, candidate)?;
+    tokio::fs::read(path).await.ok()
+}
+
+#[cfg(not(debug_assertions))]
+async fn load_next_ui_asset(candidate: &str) -> Option<Vec<u8>> {
+    NextUiAssets::get(candidate).map(|content| content.data.into_owned())
+}
+
+#[cfg(debug_assertions)]
+async fn load_next_ui_asset(candidate: &str) -> Option<Vec<u8>> {
+    let root = std::env::var_os("PM_NEXT_WEB_ASSETS_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/client/web-dist")
+        });
     let path = debug_asset_path(&root, candidate)?;
     tokio::fs::read(path).await.ok()
 }

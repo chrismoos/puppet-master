@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BuildInfo } from "../api/auth";
-import { BuildStamp, UpdateDialog, buildStampTitle, checkedAgo, releaseStateNote } from "./UpdateNotice";
+import { BuildStamp, UpdateDialog, UpdateNotes, buildStampTitle, checkedAgo, releaseStateNote } from "./UpdateNotice";
 
 const HOUR = 3_600_000;
 
@@ -10,8 +10,11 @@ function build(overrides: Partial<BuildInfo> = {}): BuildInfo {
     version: "0.10.3-dev.2",
     gitRev: "e574dde",
     channel: "stable",
+    updateCheckEnabled: true,
     latestVersion: null,
+    latestPublishedAt: null,
     updateAvailable: null,
+    updateNotes: [],
     latestCheckedAtUnixMs: null,
     hostPlanePort: null,
     publicUrl: null,
@@ -34,9 +37,11 @@ describe("the build stamp", () => {
     expect(html).not.toContain("update-glyph");
   });
 
-  it("becomes a dialog button carrying the glyph once one is", () => {
+  it("keeps the version visible and adds an amber Update button once one is published", () => {
     const html = renderToStaticMarkup(<BuildStamp build={behind} />);
+    expect(html).toContain("v0.10.3-dev.2");
     expect(html).toContain("<button");
+    expect(html).toContain(">Update</button>");
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain("update-glyph");
   });
@@ -106,6 +111,46 @@ describe("the update dialog", () => {
     expect(html).toContain("0.11.0");
     expect(html).toContain("dev");
   });
+
+  it("renders curated markdown release notes for single and multi-release jumps", () => {
+    const single = renderToStaticMarkup(
+      <UpdateDialog
+        build={build({
+          updateAvailable: "0.11.4",
+          latestPublishedAt: "2026-12-14T18:00:00Z",
+          updateNotes: [
+            {
+              version: "0.11.4",
+              publishedAt: "2026-12-14T18:00:00Z",
+              notes: "- **Curated notes** ship with `release.json`.",
+            },
+          ],
+        })}
+        onClose={() => {}}
+      />,
+    );
+    expect(single).toContain("What’s new in 0.11.4");
+    expect(single).toContain("<strong>Curated notes</strong>");
+    expect(single).toContain("<code>release.json</code>");
+
+    const multi = renderToStaticMarkup(
+      <UpdateNotes
+        notes={[
+          { version: "0.11.4", publishedAt: "2026-12-14T18:00:00Z", notes: "- Latest bullet" },
+          { version: "0.11.3", publishedAt: "2026-12-10T18:00:00Z", notes: "- Earlier bullet" },
+        ]}
+      />,
+    );
+    expect(multi).toContain("2 releases");
+    expect(multi).toContain("v0.11.4");
+    expect(multi).toContain("v0.11.3");
+    expect(multi).toContain("Latest bullet");
+    expect(multi).toContain("Earlier bullet");
+  });
+
+  it("omits the release notes box when no curated notes are present", () => {
+    expect(renderToStaticMarkup(<UpdateNotes notes={[]} />)).toBe("");
+  });
 });
 
 describe("what About says when nothing newer is published", () => {
@@ -119,6 +164,12 @@ describe("what About says when nothing newer is published", () => {
   it("does not claim to be current before any check has landed", () => {
     const note = releaseStateNote(build());
     expect(note).toContain("has not read its release channel yet");
+    expect(note).not.toContain("newest published build");
+  });
+
+  it("explains when automatic update checks are turned off", () => {
+    const note = releaseStateNote(build({ updateCheckEnabled: false }));
+    expect(note).toContain("turned off");
     expect(note).not.toContain("newest published build");
   });
 });

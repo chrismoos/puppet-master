@@ -517,11 +517,26 @@ mod tests {
     }
 
     #[test]
+    fn about_controller_auto_check_toggle_writes_setting_without_daemon_page() {
+        let mut app = crate::App::boot().0;
+        assert!(!app.ui.pages.contains_key("daemon"));
+        let _ = app.ui_update(super::Action::SetControllerAutoCheck(false));
+        assert!(app.ui.requests.values().any(|request| matches!(
+            request,
+            super::super::state::Request::Setting(key) if key == "updates.check_enabled"
+        )));
+    }
+
+    #[test]
     fn an_unread_release_channel_does_not_claim_the_controller_is_current() {
-        assert_eq!(super::release_note(false), "This controller has not read its release channel yet, so there is nothing to compare its build against.");
+        assert_eq!(super::release_note(true, false), "This controller has not read its release channel yet, so there is nothing to compare its build against.");
         assert_eq!(
-            super::release_note(true),
+            super::release_note(true, true),
             "This controller runs the newest published build."
+        );
+        assert_eq!(
+            super::release_note(false, false),
+            "Automatic update checks are turned off. Use Check now to check manually."
         );
     }
 
@@ -711,15 +726,40 @@ fn about(app: &App) -> Element<'_, Message> {
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
     };
-    let page = column![super::kit::page_head(
+    let checking_controller = app
+        .ui
+        .requests
+        .values()
+        .any(|request| matches!(request, super::state::Request::CheckVersion));
+    let checking_any = checking_controller || app.ui.client_update.checking;
+    let check_button = super::shell::btn(
+        d,
+        if checking_any {
+            "Checking…"
+        } else {
+            "Check now"
+        },
+        (!checking_any).then_some(Message::Ui(Action::CheckAllUpdates)),
+        false,
+    );
+    let mut page = column![super::kit::page_head(
         d,
         "About",
         super::kit::description(
             d,
-            "The build this controller runs, and the newest one published on the channel it follows."
+            if cfg!(target_arch = "wasm32") {
+                "The build this controller runs, and the newest one published on the channel it follows."
+            } else {
+                "The desktop app installed on this machine, and the controller it is connected to."
+            }
         ),
-        None,
-    )];
+        Some(check_button),
+    )]
+    .spacing(16);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        page = page.push(super::client_updates::about_desktop_section(app));
+    }
     if build.is_none() && !app.ui.fields.contains_key("page-error:about") {
         return page.into();
     }
@@ -738,14 +778,26 @@ fn about(app: &App) -> Element<'_, Message> {
     } else {
         format!("{} · {}", string("version"), string("gitRev"))
     };
+    let check_enabled = build
+        .get("updateCheckEnabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
     let newest = build
         .get("latestVersion")
         .and_then(serde_json::Value::as_str);
     let behind = published_update(build).is_some();
-    let mut head = row![txt(d, "Build", 13.0)
-        .font(d.weight(iced::font::Weight::Semibold))
-        .line_height(iced::widget::text::LineHeight::Relative(1.5))
-        .color(d.color("bright"))]
+    let mut head = row![txt(
+        d,
+        if cfg!(target_arch = "wasm32") {
+            "Build"
+        } else {
+            "Controller"
+        },
+        13.0
+    )
+    .font(d.weight(iced::font::Weight::Semibold))
+    .line_height(iced::widget::text::LineHeight::Relative(1.5))
+    .color(d.color("bright"))]
     .spacing(12)
     .align_y(iced::alignment::Vertical::Bottom);
     if behind {
@@ -755,12 +807,18 @@ fn about(app: &App) -> Element<'_, Message> {
             super::kit::Tone::Warn,
         ));
     }
-    let mut facts = vec![
-        ("Running", running, false),
+    let mut facts = vec![("Running", running, false)];
+    let mut extra_facts = vec![
         ("Channel", string("channel").to_owned(), false),
         (
             "Newest published",
-            newest.unwrap_or("not read yet").to_owned(),
+            newest.map(str::to_owned).unwrap_or_else(|| {
+                if !check_enabled {
+                    "checks disabled".to_owned()
+                } else {
+                    "not read yet".to_owned()
+                }
+            }),
             behind,
         ),
     ];
@@ -768,14 +826,14 @@ fn about(app: &App) -> Element<'_, Message> {
         .get("latestCheckedAtUnixMs")
         .and_then(serde_json::Value::as_i64)
     {
-        facts.push((
+        extra_facts.push((
             "Last checked",
             super::format::relative(app.ui.now - at),
             false,
         ));
     }
     let line = iced::widget::text::LineHeight::Absolute((FACT_SIZE * 1.5).into());
-    let rows = facts.into_iter().map(|(label, value, warn)| {
+    let render_fact = |(label, value, warn): (&str, String, bool)| -> Element<'_, Message> {
         row![
             txt(d, d.label(label), FACT_LABEL_SIZE)
                 .font(d.font())
@@ -789,26 +847,76 @@ fn about(app: &App) -> Element<'_, Message> {
         ]
         .spacing(FACT_COLUMN_GAP)
         .into()
+    };
+    let saving_check = app.ui.requests.values().any(|request| {
+        matches!(request, super::state::Request::Setting(key) if key == "updates.check_enabled")
     });
+    let auto_check_row: Element<'_, Message> = row![
+        txt(d, d.label("Automatic checks"), FACT_LABEL_SIZE)
+            .font(d.font())
+            .line_height(line)
+            .color(d.color("slate"))
+            .width(FACT_LABEL_WIDTH),
+        super::kit::switch(
+            d,
+            check_enabled,
+            (!saving_check).then_some(Message::Ui(Action::SetControllerAutoCheck(!check_enabled))),
+        ),
+    ]
+    .spacing(FACT_COLUMN_GAP)
+    .align_y(iced::Center)
+    .into();
+    let mut fact_rows: Vec<Element<'_, Message>> = facts.drain(..).map(render_fact).collect();
+    fact_rows.push(auto_check_row);
+    fact_rows.extend(extra_facts.into_iter().map(render_fact));
     let mut block = column![
         container(head).padding(iced::Padding {
             bottom: HEAD_GAP,
             ..Default::default()
         }),
-        iced::widget::Column::with_children(rows.collect::<Vec<_>>()).spacing(FACT_ROW_GAP),
+        iced::widget::Column::with_children(fact_rows).spacing(FACT_ROW_GAP),
     ]
     .spacing(BUILD_GAP);
+    if let Some(error) = app.ui.fields.get("about:check-error") {
+        block = block.push(
+            txt(d, error.as_str(), NOTE_SIZE)
+                .line_height(iced::widget::text::LineHeight::Relative(NOTE_LINE))
+                .color(d.color("danger-text")),
+        );
+    }
     block = if behind {
+        if let Some(notes) = super::client_updates::release_notes_box(
+            d,
+            &app.ui.scroll_fade,
+            "about-controller-notes",
+            &app.ui.client_update.controller_notes,
+            super::client_updates::ABOUT_NOTES_MAX_HEIGHT,
+        ) {
+            block = block.push(notes);
+        }
         block.push(update_instructions(d))
     } else {
         block.push(
-            txt(d, release_note(newest.is_some()), NOTE_SIZE)
+            txt(d, release_note(check_enabled, newest.is_some()), NOTE_SIZE)
                 .line_height(iced::widget::text::LineHeight::Relative(NOTE_LINE))
                 .color(d.color("muted")),
         )
     };
-    page.push(container(block).padding(BUILD_PADDING).width(Fill))
-        .into()
+    page.push(
+        container(block)
+            .padding(BUILD_PADDING)
+            .width(Fill)
+            .style(move |_| container::Style {
+                background: Some(d.color("panel").into()),
+                border: iced::Border {
+                    color: d.color("line"),
+                    width: 1.0,
+                    radius: d.px("radius-card").into(),
+                },
+                ..Default::default()
+            }),
+    )
+    .into()
 }
 pub(super) fn published_update(build: &serde_json::Value) -> Option<&str> {
     build
@@ -839,8 +947,10 @@ pub(super) fn update_instructions(d: design::Design) -> Element<'static, Message
     .into()
 }
 
-fn release_note(has_latest: bool) -> &'static str {
-    if has_latest {
+fn release_note(check_enabled: bool, has_latest: bool) -> &'static str {
+    if !check_enabled && !has_latest {
+        "Automatic update checks are turned off. Use Check now to check manually."
+    } else if has_latest {
         "This controller runs the newest published build."
     } else {
         "This controller has not read its release channel yet, so there is nothing to compare its build against."

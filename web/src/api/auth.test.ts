@@ -36,8 +36,11 @@ describe("fetchVersion", () => {
       version: "0.9.0",
       gitRev: "abc1234",
       channel: "stable",
+      updateCheckEnabled: true,
       latestVersion: null,
+      latestPublishedAt: null,
       updateAvailable: null,
+      updateNotes: [],
       latestCheckedAtUnixMs: null,
       hostPlanePort: 7677,
       installCommand: "curl -fsSL https://dl.example/install.sh | sh",
@@ -76,14 +79,22 @@ describe("fetchVersion", () => {
         gitRev: "e574dde",
         channel: "dev",
         latestVersion: "0.10.4",
+        latestPublishedAt: "2026-12-14T18:00:00Z",
         updateAvailable: "0.10.4",
+        updateNotes: [
+          { version: "0.10.4", publishedAt: "2026-12-14T18:00:00Z", notes: "- Curated change" },
+        ],
         latestCheckedAtUnixMs: 1_700_000_000_000,
       }),
     );
     await expect(fetchVersion()).resolves.toMatchObject({
       channel: "dev",
       latestVersion: "0.10.4",
+      latestPublishedAt: "2026-12-14T18:00:00Z",
       updateAvailable: "0.10.4",
+      updateNotes: [
+        { version: "0.10.4", publishedAt: "2026-12-14T18:00:00Z", notes: "- Curated change" },
+      ],
       latestCheckedAtUnixMs: 1_700_000_000_000,
     });
   });

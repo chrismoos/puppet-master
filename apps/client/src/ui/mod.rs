@@ -11,6 +11,7 @@ pub mod buckets;
 pub mod catalog;
 pub mod catalog_table;
 pub mod catalog_view;
+pub mod client_updates;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod controller_profile;
 pub mod controls;

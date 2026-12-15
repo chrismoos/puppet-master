@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { relativeTime } from "@puppet-master/client-core/approvals";
-import type { BuildInfo } from "../api/auth";
+import type { BuildInfo, ReleaseNoteEntry } from "../api/auth";
 import { copyTextToClipboard } from "../clipboard";
+import { Markdown } from "./Markdown";
 
 /** The command that fetches a published build on the controller host. */
 export const UPDATE_COMMAND = "pm update";
@@ -23,6 +24,19 @@ export function buildStampTitle(build: BuildInfo): string {
 export function checkedAgo(build: BuildInfo, now: number): string {
   if (build.latestCheckedAtUnixMs === null) return "";
   return relativeTime(build.latestCheckedAtUnixMs, now);
+}
+
+/** Formats an ISO release date as a short readable calendar date, or empty when invalid. */
+export function formatPublishedDate(iso: string | null): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 /** Install arrow: an update is published, and installing it is a step you take. */
@@ -71,10 +85,57 @@ export function UpdateCommand() {
  * current, so it does not claim to be.
  */
 export function releaseStateNote(build: BuildInfo): string {
+  if (!build.updateCheckEnabled && build.latestVersion === null) {
+    return "Automatic update checks are turned off. Use Check now to check manually.";
+  }
   if (build.latestVersion === null) {
     return "This controller has not read its release channel yet, so there is nothing to compare its build against.";
   }
   return "This controller runs the newest published build.";
+}
+
+/** Curated release notes rendered safely as Markdown inside a bounded scroll area. */
+export function UpdateNotes({ notes }: { notes: ReleaseNoteEntry[] }) {
+  if (notes.length === 0) return null;
+
+  if (notes.length === 1) {
+    const [entry] = notes;
+    const date = formatPublishedDate(entry.publishedAt);
+    return (
+      <div className="update-notes">
+        <div className="update-notes-head">
+          <span>What’s new in {entry.version}</span>
+          {date && <span className="update-notes-date">{date}</span>}
+        </div>
+        <div className="update-notes-scroll">
+          <Markdown text={entry.notes} onPmLink={() => {}} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="update-notes">
+      <div className="update-notes-head">
+        <span>What’s new</span>
+        <span className="update-notes-date">{notes.length} releases</span>
+      </div>
+      <div className="update-notes-scroll">
+        {notes.map((entry) => {
+          const date = formatPublishedDate(entry.publishedAt);
+          return (
+            <div className="update-notes-release" key={entry.version}>
+              <div className="update-notes-release-head">
+                <span className="update-notes-version">v{entry.version}</span>
+                {date && <span className="update-notes-date">{date}</span>}
+              </div>
+              <Markdown text={entry.notes} onPmLink={() => {}} />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 /** How a published build is installed, wherever that has to be said. */
@@ -90,6 +151,7 @@ export function UpdateInstructions() {
 
 export function UpdateDialog({ build, onClose }: { build: BuildInfo; onClose: () => void }) {
   const checked = checkedAgo(build, Date.now());
+  const published = formatPublishedDate(build.latestPublishedAt);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -116,8 +178,10 @@ export function UpdateDialog({ build, onClose }: { build: BuildInfo; onClose: ()
         </p>
         <p className="update-meta">
           channel <code>{build.channel}</code>
+          {published && ` · published ${published}`}
           {checked && ` · checked ${checked}`}
         </p>
+        <UpdateNotes notes={build.updateNotes} />
         <UpdateInstructions />
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>Close</button>
@@ -128,36 +192,33 @@ export function UpdateDialog({ build, onClose }: { build: BuildInfo; onClose: ()
 }
 
 /**
- * The build this dashboard is talking to. It becomes a button only when
- * a newer build is published, so there is nothing to click the rest of
- * the time.
+ * The controller build this dashboard is talking to. Always shows the running
+ * version, and places a quiet amber Update control beside it whenever a newer
+ * build is published.
  */
 export function BuildStamp({ build }: { build: BuildInfo | null }) {
   const [open, setOpen] = useState(false);
   if (!build) return null;
 
-  if (!build.updateAvailable) {
-    return (
+  return (
+    <>
       <span className="build-stamp" title={buildStampTitle(build)}>
         v{build.version}
       </span>
-    );
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        className="build-stamp update-stamp"
-        title={buildStampTitle(build)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-      >
-        <UpdateGlyph />
-        v{build.version}
-      </button>
-      {open && <UpdateDialog build={build} onClose={() => setOpen(false)} />}
+      {build.updateAvailable && (
+        <button
+          type="button"
+          className="build-stamp update-stamp"
+          title={buildStampTitle(build)}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen(true)}
+        >
+          <UpdateGlyph />
+          Update
+        </button>
+      )}
+      {open && build.updateAvailable && <UpdateDialog build={build} onClose={() => setOpen(false)} />}
     </>
   );
 }

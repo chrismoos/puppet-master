@@ -93,6 +93,7 @@ pub async fn start(config: DaemonConfig) -> anyhow::Result<(Arc<Daemon>, ServerH
         daemon.latest_release.clone(),
         daemon.release_channel().map(str::to_string),
         RELEASE_CHECK_INTERVAL,
+        daemon.subscribe_update_check_enabled(),
     );
     daemon.recover_local_terminals();
     daemon.resume_connection_calls()?;

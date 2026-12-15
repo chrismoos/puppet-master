@@ -14,6 +14,7 @@ import {
   localDate,
   releaseHeading,
   compareVersions,
+  findLeakedLocalPaths,
   imageBinaryPath,
   imageBuildArgs,
   isChannelName,
@@ -28,6 +29,7 @@ import {
   readProtocolFrom,
   releaseBranchFor,
   releaseManifest,
+  remapRustFlags,
   servesSameContent,
   stableFromPreRelease,
   uncoveredPlatforms,
@@ -55,9 +57,11 @@ test("a bump moves exactly one component and clears the ones below it", () => {
 
 test("the command line is read the same with and without a channel", () => {
   assert.deepEqual(parseArgs(["promote", "0.9.21-dev.1"]), {
-    command: "promote", commandArg: "0.9.21-dev.1", channel: null, bump: null,
+    command: "promote", commandArg: "0.9.21-dev.1", channel: null, notesPath: null, bump: null,
     dryRun: false, skipTests: false, skipWorkerImages: false, yes: false,
   });
+  assert.equal(parseArgs(["patch", "--notes", "notes.md"]).notesPath, "notes.md");
+  assert.equal(parseArgs(["--notes"]).notesPath, "");
   assert.ok(parseArgs(["promote", "0.9.21-dev.1", "--yes"]).yes);
   assert.equal(parseArgs(["patch"]).bump, "patch");
   assert.equal(parseArgs([]).bump, null, "a bare publish leaves the bump to the script");
@@ -153,6 +157,16 @@ test("a manifest names its channel and provenance only when it has them", () => 
   const promoted = releaseManifest("1.2.3", 5, {}, { promotedFrom: "1.2.3-dev.1" });
   assert.equal(promoted.promotedFrom, "1.2.3-dev.1");
   assert.ok(!("channel" in promoted));
+  const noted = releaseManifest("1.2.3", 5, {}, {
+    publishedAt: "2026-12-14T18:00:00Z",
+    notes: "- Highlight",
+    recentNotes: [{ version: "1.2.3", publishedAt: "2026-12-14T18:00:00Z", notes: "- Highlight" }],
+  });
+  assert.equal(noted.publishedAt, "2026-12-14T18:00:00Z");
+  assert.equal(noted.notes, "- Highlight");
+  assert.deepEqual(noted.recentNotes, [
+    { version: "1.2.3", publishedAt: "2026-12-14T18:00:00Z", notes: "- Highlight" },
+  ]);
 });
 
 test("only a proto edit that touches the contract asks for a protocol bump", () => {
@@ -206,10 +220,19 @@ test("the manifest carries the fields clients read", () => {
 test("install.sh can pull an artifact out of the serialized manifest", async () => {
   const { execFileSync } = await import("node:child_process");
   const manifest = JSON.stringify(
-    releaseManifest("1.2.3", 5, {
-      "x86_64-unknown-linux-gnu": { path: "v1.2.3/pm-x86", sha256: "aaa" },
-      "aarch64-unknown-linux-gnu": { path: "v1.2.3/pm-arm", sha256: "bbb" },
-    }),
+    releaseManifest(
+      "1.2.3",
+      5,
+      {
+        "x86_64-unknown-linux-gnu": { path: "v1.2.3/pm-x86", sha256: "aaa" },
+        "aarch64-unknown-linux-gnu": { path: "v1.2.3/pm-arm", sha256: "bbb" },
+      },
+      {
+        publishedAt: "2026-12-14T18:00:00Z",
+        notes: "- Curated notes with {braces} and \"quotes\"\n- Second bullet",
+        recentNotes: [{ version: "1.2.3", notes: "- Curated notes" }],
+      },
+    ),
     null,
     2,
   );
@@ -352,7 +375,7 @@ test("a missing release key fails before any gate or build runs", async () => {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const log = join(dir, "invoked.log");
-  for (const tool of ["git", "cargo", "make", "docker", "rclone", "curl"]) {
+  for (const tool of ["git", "cargo", "make", "docker", "rclone", "curl", "wasm-bindgen"]) {
     const shim = join(bin, tool);
     writeFileSync(shim, `#!/bin/sh\necho ${tool} >> ${log}\nexit 0\n`);
     chmodSync(shim, 0o755);
@@ -596,4 +619,38 @@ test("the review says when the changelog is left as it is", () => {
     "CHANGELOG.md already has a section for 0.11.1, kept as it is:\n\n## 0.11.1 — 2026-11-16\n\n- [Web] A fix.",
   );
   assert.equal(changelogPreview(null, "0.11.1", "2026-11-17"), "CHANGELOG.md is missing, so the release changes no changelog.");
+});
+
+test("remapRustFlags rewrites home, target, cargo, rustup, and repo prefixes", () => {
+  const encoded = remapRustFlags({
+    root: "/Users/dev/work/puppet-master",
+    home: "/Users/dev",
+    targetDir: "/Users/dev/.cache/pm-build",
+    cargoHome: "/Users/dev/.cargo",
+    rustupHome: "/Users/dev/.rustup",
+    existingEncoded: "",
+    existingFlags: "-C opt-level=3",
+  });
+  assert.deepEqual(encoded.split("\x1f"), [
+    "-C",
+    "opt-level=3",
+    "--remap-path-prefix=/Users/dev=/home",
+    "--remap-path-prefix=/Users/dev/.cache/pm-build=/target",
+    "--remap-path-prefix=/Users/dev/.cargo=/cargo",
+    "--remap-path-prefix=/Users/dev/.rustup=/rustup",
+    "--remap-path-prefix=/Users/dev/work/puppet-master=/src",
+  ]);
+});
+
+test("findLeakedLocalPaths detects host home and checkout paths in binary bytes", () => {
+  const clean = Buffer.from("panic at /src/crates/pm/src/main.rs /cargo/registry/src/foo.rs");
+  assert.deepEqual(
+    findLeakedLocalPaths(clean, { home: "/Users/dev", root: "/Users/dev/repo" }),
+    [],
+  );
+  const leaked = Buffer.from("panic at /Users/dev/.cargo/registry/src/foo.rs");
+  assert.deepEqual(
+    findLeakedLocalPaths(leaked, { home: "/Users/dev", root: "/Users/dev/repo" }),
+    ["/Users/dev"],
+  );
 });

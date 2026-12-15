@@ -1086,4 +1086,87 @@ mod tests {
             Some(Color::from_rgba(1.0, 1.0, 1.0, 0.025))
         );
     }
+
+    fn ttf_bmp_cmap_contains(font_bytes: &[u8], codepoint: u16) -> bool {
+        const TABLE_RECORD_OFFSET: usize = 12;
+        const TABLE_RECORD_LEN: usize = 16;
+        const CMAP_FORMAT_4: u16 = 4;
+
+        let u16_at =
+            |offset: usize| u16::from_be_bytes([font_bytes[offset], font_bytes[offset + 1]]);
+        let u32_at = |offset: usize| {
+            u32::from_be_bytes([
+                font_bytes[offset],
+                font_bytes[offset + 1],
+                font_bytes[offset + 2],
+                font_bytes[offset + 3],
+            ])
+        };
+
+        let table_count = u16_at(4) as usize;
+        let cmap_offset = (0..table_count).find_map(|idx| {
+            let record = TABLE_RECORD_OFFSET + idx * TABLE_RECORD_LEN;
+            (&font_bytes[record..record + 4] == b"cmap").then(|| u32_at(record + 8) as usize)
+        });
+        let Some(cmap_offset) = cmap_offset else {
+            return false;
+        };
+
+        let subtable_count = u16_at(cmap_offset + 2) as usize;
+        for idx in 0..subtable_count {
+            let rec = cmap_offset + 4 + idx * 8;
+            let subtable = cmap_offset + u32_at(rec + 4) as usize;
+            if u16_at(subtable) != CMAP_FORMAT_4 {
+                continue;
+            }
+            let seg_count = (u16_at(subtable + 6) / 2) as usize;
+            let end_codes = subtable + 14;
+            let start_codes = end_codes + seg_count * 2 + 2;
+            let id_deltas = start_codes + seg_count * 2;
+            let id_range_offsets = id_deltas + seg_count * 2;
+            for seg in 0..seg_count {
+                let end = u16_at(end_codes + seg * 2);
+                let start = u16_at(start_codes + seg * 2);
+                if codepoint < start || codepoint > end {
+                    continue;
+                }
+                let range_offset = u16_at(id_range_offsets + seg * 2);
+                let glyph_id = if range_offset == 0 {
+                    codepoint.wrapping_add(u16_at(id_deltas + seg * 2))
+                } else {
+                    let pos = id_range_offsets
+                        + seg * 2
+                        + range_offset as usize
+                        + (codepoint - start) as usize * 2;
+                    u16_at(pos)
+                };
+                if glyph_id != 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn bundled_symbol_fallback_covers_ui_glyphs_without_shadowing_ascii() {
+        let symbols = include_bytes!("../../fonts/InterfaceSymbols-Regular.ttf");
+        let required = [
+            '→', '↗', '↩', '↳', '↺', '⇧', '⋮', '⋯', '⌕', '⌘', '⏎', '▴', '▸', '▾', '○', '●', '☐',
+            '☑', '✓', '✕', '❯', '＋',
+        ];
+        for ch in required {
+            assert!(
+                ttf_bmp_cmap_contains(symbols, ch as u16),
+                "InterfaceSymbols-Regular.ttf is missing UI glyph U+{:04X} ({ch})",
+                ch as u32
+            );
+        }
+        for ascii in ['+', 'A', '0', ' '] {
+            assert!(
+                !ttf_bmp_cmap_contains(symbols, ascii as u16),
+                "InterfaceSymbols-Regular.ttf must not shadow ASCII {ascii:?}"
+            );
+        }
+    }
 }

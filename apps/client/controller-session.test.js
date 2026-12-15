@@ -1,15 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authenticatedRequest, controllerRequest, needsSetup, restoreAccount } from "./web/controller-session.js";
+import {
+  authenticatedRequest,
+  controllerBaseUrl,
+  controllerRequest,
+  needsSetup,
+  restoreAccount,
+} from "./web/controller-session.js";
 
 const mount = new URL("http://localhost/forwards/17/");
 
 const accessToken = async () => "test-token";
 
+test("controllerBaseUrl strips a /next/ mount while keeping forward prefixes", () => {
+  assert.equal(controllerBaseUrl("https://pm.example/").href, "https://pm.example/");
+  assert.equal(controllerBaseUrl("https://pm.example/next/").href, "https://pm.example/");
+  assert.equal(controllerBaseUrl("https://pm.example/next/index.html").href, "https://pm.example/");
+  assert.equal(
+    controllerBaseUrl("https://pm.example/forwards/17/next/").href,
+    "https://pm.example/forwards/17/",
+  );
+  assert.equal(
+    controllerBaseUrl("https://pm.example/forwards/17/").href,
+    "https://pm.example/forwards/17/",
+  );
+});
+
 test("restores the cookie's account using the current mount", async () => {
   const username = await restoreAccount(mount, accessToken, async (url, options) => {
     assert.equal(url.pathname, "/forwards/17/api/me");
     assert.equal(options.credentials, "include");
+    assert.equal(options.headers.Authorization, "Bearer test-token");
     assert.equal(options.headers["X-Client-Access-Token"], "test-token");
     return Response.json({ username: "operator" });
   });
@@ -42,11 +63,17 @@ test("a rejected access token is refreshed once before retrying the same request
       assert.equal(target, url);
       assert.equal(options.method, "POST");
       assert.equal(options.body, '{"generation":2}');
-      calls.push(options.headers.get("X-Client-Access-Token"));
+      calls.push([
+        options.headers.get("Authorization"),
+        options.headers.get("X-Client-Access-Token"),
+      ]);
       return new Response(null, { status: calls.length === 1 ? 401 : 200 });
     },
   );
-  assert.deepEqual(calls, ["expired", "fresh"]);
+  assert.deepEqual(calls, [
+    ["Bearer expired", "expired"],
+    ["Bearer fresh", "fresh"],
+  ]);
   assert.equal(response.status, 200);
 });
 

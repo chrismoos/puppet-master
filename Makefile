@@ -33,16 +33,19 @@ PUSHGW_PLATFORM ?=
 CONTAINER_RUNTIME ?= docker
 GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
 
-.PHONY: help build web rust run dev client client-dmg client-test ios-run ios-build ios-device ios-reset ios-testflight ios-bump ios-version ios-testflight-test ios-doctor ios-prebuild ios-bundle ios-icon ios-clean test rust-test web-test publish promote publish-test install-test e2e-worker e2e-integration e2e-terminal-heavy e2e-performance browser-e2e e2e-contract-test e2e-source-check controller-fixture controller-fixture-test controller-fixture-live-test check fmt fmt-check clippy lint proto clean sandbox-image pushgw-image linux-x86_64 sandbox-container-test sandbox-incus-test licenses licenses-check
+.PHONY: help build web client-web rust run dev client client-dmg client-publish client-promote client-test ios-run ios-build ios-device ios-reset ios-testflight ios-bump ios-version ios-testflight-test ios-doctor ios-prebuild ios-bundle ios-icon ios-clean test rust-test web-test publish promote publish-test install-test e2e-worker e2e-integration e2e-terminal-heavy e2e-performance browser-e2e e2e-contract-test e2e-source-check controller-fixture controller-fixture-test controller-fixture-live-test check fmt fmt-check clippy lint proto clean sandbox-image pushgw-image linux-x86_64 sandbox-container-test sandbox-incus-test licenses licenses-check
 
 help: ## Show this help.
 	@grep -hE '^[a-z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sort | \
 	  awk 'BEGIN {FS = ":.*?## "} {printf "  \033[1m%-12s\033[0m %s\n", $$1, $$2}'
 
-build: web rust ## Build the web bundle and the release binary.
+build: web $(if $(SKIP_CLIENT_WEB),,client-web) rust ## Build web UIs (including /next WASM) and the release binary.
 
 web: node_modules ## Build the web UI bundle into web/dist.
 	$(PNPM) -F puppet-master-web run build
+
+client-web: ## Build the WASM browser client into apps/client/web-dist (served at /next/).
+	./apps/client/build-web.sh
 
 node_modules: package.json pnpm-lock.yaml pnpm-workspace.yaml web/package.json packages/client-core/package.json apps/mobile/package.json
 	$(PNPM) install
@@ -62,6 +65,12 @@ client: ## Run the native client from source.
 
 client-dmg: ## Build the native client's notarized disk image (Apple Silicon Mac, Developer ID).
 	./apps/client/release-macos.sh
+
+client-publish: ## Cut the next native client release. Run this on macOS. BUMP=minor|major, CHANNEL=dev, PUBLISH_FLAGS=...
+	./scripts/publish-client.mjs $(BUMP) $(if $(CHANNEL),--channel $(CHANNEL)) $(PUBLISH_FLAGS)
+
+client-promote: ## Promote a native client pre-release to stable: FROM=0.2.0-dev.1. Run this on macOS.
+	./scripts/publish-client.mjs promote $(FROM) $(PUBLISH_FLAGS)
 
 # The iOS app is built from a generated Xcode project and a generated
 # WebView bundle, so its targets live in apps/mobile/Makefile where those
@@ -176,8 +185,8 @@ controller-fixture-live-test: ## Test the fixture's enrollment contract against 
 	$(CARGO) build --profile e2e --features pm-daemon/testagent --bin pm --bin pm-testagent
 	node --test scripts/controller-fixture.live.test.mjs
 
-publish-test: ## Test release version bumping and the manifest contract.
-	node --test scripts/publish.test.mjs
+publish-test: ## Test release version bumping, release notes assembly, and the manifest contract.
+	node --test scripts/release-notes.test.mjs scripts/publish.test.mjs scripts/publish-client.test.mjs
 
 install-test: ## Test the installer's PATH setup.
 	node --test scripts/install.test.mjs

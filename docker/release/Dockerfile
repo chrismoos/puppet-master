@@ -14,10 +14,12 @@ COPY --link Cargo.toml Cargo.lock ./
 COPY --link crates ./crates
 COPY --link proto ./proto
 COPY --link web/dist ./web/dist
+COPY --link apps/client/web-dist ./apps/client/web-dist
 
 RUN --mount=type=cache,id=pm-release-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=pm-release-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=pm-release-cargo-target,target=/src/target \
+    RUSTFLAGS="--remap-path-prefix=/usr/local/cargo=/cargo --remap-path-prefix=/usr/local/rustup=/rustup --remap-path-prefix=/src=/src" \
     PM_GIT_REV="$PM_GIT_REV" cargo build --locked --release -p pm \
     && install -Dm755 target/release/pm /out/pm
 

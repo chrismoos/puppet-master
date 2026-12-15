@@ -268,7 +268,8 @@ pub struct Daemon {
     pub(crate) connection_call_waiters: Mutex<HashMap<String, usize>>,
     /// The newest published release, refreshed in the background. Only
     /// reported: replacing a running daemon ends its agent sessions.
-    pub(crate) latest_release: std::sync::Arc<crate::update::LatestRelease>,
+    pub latest_release: std::sync::Arc<crate::update::LatestRelease>,
+    pub(crate) update_check_enabled: tokio::sync::watch::Sender<bool>,
     /// Where the at-rest sealing secret lives. `None` for an in-memory
     /// database, which has no file to keep it beside.
     pub(crate) secret_path: Option<PathBuf>,
@@ -618,6 +619,9 @@ pub const SETTING_SPAWN_TRUECOLOR: &str = "spawn.truecolor";
 /// screen. Off keeps their output in the PTY scrollback, which is what
 /// the web terminal and an attach both scroll.
 pub const SETTING_SPAWN_FULLSCREEN: &str = "spawn.fullscreen";
+
+/// Settings key: whether the daemon polls the release channel for newer builds.
+pub const SETTING_UPDATES_CHECK_ENABLED: &str = "updates.check_enabled";
 
 /// Settings key: whether agent terminals consume the Program Status
 /// Protocol (OSC 7501): answer its query, remove its sequences from the
@@ -1143,6 +1147,12 @@ pub const KNOWN_SETTINGS: &[(&str, &str, &str)] = &[
          leaves the terminal and hook-driven state exactly as before",
     ),
     (
+        SETTING_UPDATES_CHECK_ENABLED,
+        "true",
+        "periodically check the release channel for newer Puppet Master builds; \
+         off stops outbound release checks and hides controller update notices",
+    ),
+    (
         crate::voice::tts::PROVIDER_SETTING,
         "elevenlabs",
         "which text-to-speech provider renders the voice agent's answers",
@@ -1501,12 +1511,19 @@ impl Daemon {
             );
         }
         let upstreams = std::sync::Arc::new(crate::forward_upstream::UpstreamPool::default());
+        let initial_update_check = storage
+            .get_setting(SETTING_UPDATES_CHECK_ENABLED)
+            .ok()
+            .flatten()
+            .is_none_or(|v| v != "false");
+        let (update_check_enabled, _) = tokio::sync::watch::channel(initial_update_check);
         let daemon = Daemon {
             storage,
             connection_locks: Mutex::new(HashMap::new()),
             connection_call_settled: tokio::sync::watch::Sender::new(0),
             connection_call_waiters: Mutex::new(HashMap::new()),
             latest_release: std::sync::Arc::new(crate::update::LatestRelease::default()),
+            update_check_enabled,
             secret_path,
             voice: std::sync::Arc::new(crate::voice::agent::VoiceAgent::new()),
             installation_secret: std::sync::OnceLock::new(),
@@ -6029,6 +6046,13 @@ impl Daemon {
             other => other.map(str::to_string),
         };
         self.storage.set_setting(key, stored.as_deref())?;
+        if key == SETTING_UPDATES_CHECK_ENABLED {
+            let enabled = self.updates_check_enabled();
+            if !enabled {
+                self.latest_release.clear();
+            }
+            let _ = self.update_check_enabled.send(enabled);
+        }
         let logged = if crate::secrets::SECRET_SETTINGS.contains(&key) {
             value.map(|_| "(secret)")
         } else {
@@ -6192,6 +6216,20 @@ impl Daemon {
                 }))
             })
             .collect()
+    }
+
+    /// Whether the daemon polls its release channel for newer builds; the
+    /// stored setting, else on.
+    pub fn updates_check_enabled(&self) -> bool {
+        self.storage
+            .get_setting(SETTING_UPDATES_CHECK_ENABLED)
+            .ok()
+            .flatten()
+            .is_none_or(|v| v != "false")
+    }
+
+    pub(crate) fn subscribe_update_check_enabled(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.update_check_enabled.subscribe()
     }
 
     /// Whether spawned PTYs advertise truecolor; the stored setting,

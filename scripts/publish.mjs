@@ -26,6 +26,7 @@ import { existsSync, mkdirSync, readFileSync, readSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
+import { assembleReleaseNotes, formatNotesPreview, releaseConfirmPrompt } from "./release-notes.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Where releases are published. Both name the same store: the host is
@@ -39,6 +40,7 @@ const RCLONE_BUCKET = process.env.PM_R2_BUCKET ?? "puppet-master-dl";
 const RCLONE_REMOTE = process.env.PM_R2_REMOTE ?? "r2";
 const SIGNING_KEY =
   process.env.PM_RELEASE_KEY ?? join(process.env.HOME ?? "", ".config/puppet-master/release-key.pem");
+const RELEASE_NOTES_DIR = join(ROOT, "release-notes");
 const STAGE = join(ROOT, "dist", "release");
 
 // Where the sandboxed worker image is published. `pm worker --sandbox`
@@ -75,13 +77,17 @@ export const TARGETS = [
 ];
 
 // The words on the command line: the positional command and argument, the
-// channel named by `--channel NAME`, and the flags. `--channel` takes a
-// value, so that value is not a positional word.
+// channel named by `--channel NAME`, `--notes PATH`, and the flags.
 export function parseArgs(args) {
   const channelIndex = args.indexOf("--channel");
   const channel = channelIndex === -1 ? null : (args[channelIndex + 1] ?? "");
+  const notesIndex = args.indexOf("--notes");
+  const notesPath = notesIndex === -1 ? null : (args[notesIndex + 1] ?? "");
   const positional = args.filter(
-    (a, index) => !a.startsWith("--") && (channelIndex === -1 || index !== channelIndex + 1),
+    (a, index) =>
+      !a.startsWith("--") &&
+      (channelIndex === -1 || index !== channelIndex + 1) &&
+      (notesIndex === -1 || index !== notesIndex + 1),
   );
   const [command = null, commandArg = null] = positional;
   // A bare `make publish` says patch; a channel build without a bump keeps
@@ -91,6 +97,7 @@ export function parseArgs(args) {
     command,
     commandArg,
     channel,
+    notesPath,
     bump,
     dryRun: args.includes("--dry-run"),
     skipTests: args.includes("--skip-tests"),
@@ -100,7 +107,7 @@ export function parseArgs(args) {
 }
 
 const args = process.argv.slice(2);
-const { command, commandArg, channel, bump, dryRun, skipTests, yes } = parseArgs(args);
+const { command, commandArg, channel, notesPath, bump, dryRun, skipTests, yes } = parseArgs(args);
 // Releases the artifacts without the worker image. The release itself is
 // complete either way: `pm worker --sandbox` resolves the image at the
 // launcher's own version, so a version published without one leaves
@@ -773,10 +780,18 @@ export function readProtocolFrom(source) {
 // The manifest published for a release, and read back by every client. The
 // channel and the pre-release a stable was promoted from appear only when
 // they apply, so a stable release's manifest reads as it always has.
-export function releaseManifest(version, protocol, artifacts, { channel = null, promotedFrom = null } = {}) {
+export function releaseManifest(
+  version,
+  protocol,
+  artifacts,
+  { channel = null, promotedFrom = null, publishedAt = null, notes = null, recentNotes = [] } = {},
+) {
   const manifest = { version, protocolVersion: protocol, artifacts };
   if (channel !== null) manifest.channel = channel;
   if (promotedFrom !== null) manifest.promotedFrom = promotedFrom;
+  if (publishedAt !== null) manifest.publishedAt = publishedAt;
+  if (notes !== null) manifest.notes = notes;
+  if (recentNotes.length > 0) manifest.recentNotes = recentNotes;
   return manifest;
 }
 
@@ -790,14 +805,62 @@ function protocolVersion() {
 
 // --- build -----------------------------------------------------------
 
+const RUSTFLAGS_SEP = "\x1f";
+
+export function remapRustFlags({
+  root = ROOT,
+  home = process.env.HOME ?? "",
+  targetDir = process.env.CARGO_TARGET_DIR || (root ? join(root, "target") : ""),
+  cargoHome = process.env.CARGO_HOME || (home ? join(home, ".cargo") : ""),
+  rustupHome = process.env.RUSTUP_HOME || (home ? join(home, ".rustup") : ""),
+  existingEncoded = process.env.CARGO_ENCODED_RUSTFLAGS ?? "",
+  existingFlags = process.env.RUSTFLAGS ?? "",
+} = {}) {
+  const parts = [];
+  if (existingEncoded) {
+    parts.push(...existingEncoded.split(RUSTFLAGS_SEP).filter(Boolean));
+  } else if (existingFlags) {
+    parts.push(...existingFlags.split(/\s+/).filter(Boolean));
+  }
+  // rustc evaluates --remap-path-prefix last-match-wins, so $HOME goes first.
+  if (home && home !== "/") parts.push(`--remap-path-prefix=${home}=/home`);
+  if (targetDir) parts.push(`--remap-path-prefix=${targetDir}=/target`);
+  if (cargoHome) parts.push(`--remap-path-prefix=${cargoHome}=/cargo`);
+  if (rustupHome) parts.push(`--remap-path-prefix=${rustupHome}=/rustup`);
+  if (root) parts.push(`--remap-path-prefix=${root}=/src`);
+  return parts.join(RUSTFLAGS_SEP);
+}
+
+export function findLeakedLocalPaths(bytes, { home = process.env.HOME ?? "", root = ROOT } = {}) {
+  const needles = [];
+  if (home && home !== "/" && home !== "/root") needles.push(home);
+  if (root && root !== "/" && root !== "/src" && (!home || !root.startsWith(home))) {
+    needles.push(root);
+  }
+  return needles.filter((needle) => bytes.includes(Buffer.from(needle, "utf8")));
+}
+
+function assertNoLocalPaths(binaryPath) {
+  const leaked = findLeakedLocalPaths(readFileSync(binaryPath));
+  if (leaked.length > 0) {
+    die(`${binaryPath} contains local host path(s): ${leaked.join(", ")}`);
+  }
+}
+
 function buildTarget(target, gitRev, version) {
   const output = join(STAGE, `pm-${version}-${target.triple}`);
   if (target.how === "native") {
     if (process.platform !== "darwin") {
       die(`${target.triple} can only be built on macOS; run this from the host`);
     }
+    const env = {
+      ...process.env,
+      PM_GIT_REV: gitRev,
+      CARGO_ENCODED_RUSTFLAGS: remapRustFlags(),
+    };
+    delete env.RUSTFLAGS;
     run("cargo", ["build", "--locked", "--release", "-p", "pm", "--target", target.triple], {
-      env: { ...process.env, PM_GIT_REV: gitRev },
+      env,
     });
     run("install", ["-m", "0755", join(ROOT, "target", target.triple, "release", "pm"), output]);
   } else {
@@ -818,6 +881,7 @@ function buildTarget(target, gitRev, version) {
     run("install", ["-m", "0755", join(STAGE, target.triple, "pm"), output]);
     rmSync(join(STAGE, target.triple), { recursive: true, force: true });
   }
+  assertNoLocalPaths(output);
   return output;
 }
 
@@ -940,7 +1004,7 @@ let returnTo = null;
 const releaseDate = localDate();
 
 function requireTools() {
-  for (const tool of ["git", "cargo", "make", "docker", "rclone", "curl"]) {
+  for (const tool of ["git", "cargo", "make", "docker", "rclone", "curl", "wasm-bindgen"]) {
     if (!tryCapture("command", ["-v", tool]) && !tryCapture("which", [tool])) {
       die(`${tool} is required`);
     }
@@ -949,12 +1013,13 @@ function requireTools() {
 
 // Builds, signs and uploads one version, then points the store at it. The
 // version is already written and committed when this runs.
-function buildAndPublish({ version, channelName, promotedFrom }) {
+function buildAndPublish({ version, channelName, promotedFrom, publishedAt, assembledNotes }) {
   const gitRev = capture("git", ["rev-parse", "--short", "HEAD"]);
 
   rmSync(STAGE, { recursive: true, force: true });
   mkdirSync(STAGE, { recursive: true });
   run("make", ["web"]);
+  run("make", ["client-web"]);
 
   const artifacts = {};
   for (const target of TARGETS) {
@@ -988,6 +1053,9 @@ function buildAndPublish({ version, channelName, promotedFrom }) {
   const release = releaseManifest(version, protocolVersion(), artifacts, {
     channel: channelName,
     promotedFrom,
+    publishedAt,
+    notes: assembledNotes?.notes ?? null,
+    recentNotes: assembledNotes?.recentNotes ?? [],
   });
   const manifest = join(STAGE, "release.json");
   writeFileSync(manifest, `${JSON.stringify(release, null, 2)}\n`);
@@ -1109,15 +1177,46 @@ function sectionBody(section) {
   return [section.heading, "", ...section.entries.flatMap((entry, index) => (index === 0 ? [entry] : ["", entry]))];
 }
 
-// Shows what a stable release will commit and waits for a yes before any gate
-// or build runs. Without a terminal to ask on, only --yes lets it continue.
-function confirmRelease(version, changelogText) {
-  process.stderr.write(`\npublish: about to release ${version}\n\n${changelogPreview(changelogText, version, releaseDate)}\n\n`);
-  if (yes) return;
-  if (!isatty(0)) {
-    die("no terminal to confirm the release on; review the changelog above and pass --yes (PUBLISH_FLAGS=--yes)");
+function tagPublishedAt(version) {
+  return tryCapture("git", ["log", "-1", "--format=%cI", `v${version}`]);
+}
+
+function collectReleaseNotes(version, channelName, publishedAt) {
+  if (notesPath === "") die("--notes requires a file path");
+  try {
+    return assembleReleaseNotes({
+      notesDir: RELEASE_NOTES_DIR,
+      version,
+      channelName,
+      publishedAt,
+      overridePath: notesPath ? resolve(ROOT, notesPath) : null,
+      dateForVersion: tagPublishedAt,
+    });
+  } catch (error) {
+    die(error.message);
   }
-  const answer = readLine(`release ${version} with this changelog? [y/N] `, { echo: true }).trim().toLowerCase();
+}
+
+// Shows what a release will commit and notify and waits for a yes before any
+// gate or build runs. Without a terminal to ask on, only --yes lets it continue.
+function confirmRelease(version, changelogText, assembledNotes, { showChangelog = true } = {}) {
+  const sections = [];
+  if (showChangelog) sections.push(changelogPreview(changelogText, version, releaseDate));
+  sections.push(formatNotesPreview(version, assembledNotes, { notesDirLabel: "release-notes" }));
+  process.stderr.write(`\npublish: about to release ${version}\n\n${sections.join("\n\n")}\n\n`);
+  if (yes) return;
+  const hasNotes = assembledNotes.notes !== null;
+  if (!isatty(0)) {
+    die(
+      hasNotes
+        ? "no terminal to confirm the release on; review the release details above and pass --yes (PUBLISH_FLAGS=--yes)"
+        : `no release notes found for ${version} and no terminal to confirm; add release-notes/v${version}.md or pass --yes (PUBLISH_FLAGS=--yes)`,
+    );
+  }
+  const prompt = hasNotes
+    ? `release ${version} with these details? [y/N] `
+    : releaseConfirmPrompt(version, { hasNotes: false });
+  const answer = readLine(prompt, { echo: true }).trim().toLowerCase();
   if (answer !== "y" && answer !== "yes") die(`stopped before releasing ${version}; nothing was changed`);
 }
 
@@ -1137,6 +1236,9 @@ function tagRelease(version) {
 }
 
 async function publish() {
+  if (process.env.PM_RELEASE_PUBKEY) {
+    die("unset PM_RELEASE_PUBKEY before cutting a release");
+  }
   if (channel !== null && !isChannelName(channel)) {
     die(
       `${JSON.stringify(channel)} is not a channel name: lowercase letters and digits, ` +
@@ -1161,7 +1263,17 @@ async function publish() {
       ? nextVersion(currentVersion(), bump)
       : nextChannelVersion(currentVersion(), bump, channel, allTags());
   requireVersionUnpublished(version);
-  if (channel === null) confirmRelease(version, fileAt("HEAD", CHANGELOG));
+  const publishedAt = new Date().toISOString();
+  const assembledNotes = collectReleaseNotes(version, channel, publishedAt);
+  if (channel === null) {
+    confirmRelease(version, fileAt("HEAD", CHANGELOG), assembledNotes, { showChangelog: true });
+  } else if (assembledNotes.notes === null) {
+    confirmRelease(version, null, assembledNotes, { showChangelog: false });
+  } else {
+    process.stderr.write(
+      `\npublish: ${formatNotesPreview(version, assembledNotes, { notesDirLabel: "release-notes" })}\n\n`,
+    );
+  }
   requireGreen();
   process.stderr.write(
     `publish: releasing ${version}${channel === null ? "" : ` on the ${channel} channel`}` +
@@ -1176,7 +1288,7 @@ async function publish() {
     committed = true;
   }
 
-  buildAndPublish({ version, channelName: channel, promotedFrom: null });
+  buildAndPublish({ version, channelName: channel, promotedFrom: null, publishedAt, assembledNotes });
 
   if (dryRun) {
     rollback({ bumped, committed: false });
@@ -1237,6 +1349,9 @@ function fileAt(rev, path) {
 // Cuts the stable a pre-release leads to, from that pre-release's own
 // commit, on the release branch for its line.
 async function promote(from) {
+  if (process.env.PM_RELEASE_PUBKEY) {
+    die("unset PM_RELEASE_PUBKEY before cutting a release");
+  }
   if (!from) die("say which pre-release to promote, e.g. promote 0.10.0-dev.3");
   const stable = stableFromPreRelease(from);
   if (skipWorkerImages) die("a promoted release needs its worker image; drop --skip-worker-images");
@@ -1255,7 +1370,9 @@ async function promote(from) {
   requireVersionUnpublished(stable);
   requireBucket();
   requireRegistry();
-  confirmRelease(stable, fileAt(`v${from}`, CHANGELOG));
+  const publishedAt = new Date().toISOString();
+  const assembledNotes = collectReleaseNotes(stable, null, publishedAt);
+  confirmRelease(stable, fileAt(`v${from}`, CHANGELOG), assembledNotes, { showChangelog: true });
 
   const branch = releaseBranchFor(stable);
   const tagCommit = capture("git", ["rev-parse", `v${from}^{commit}`]);
@@ -1284,7 +1401,7 @@ async function promote(from) {
     run("git", ["commit", "-am", `Release ${stable}.`]);
     committed = true;
   }
-  buildAndPublish({ version: stable, channelName: null, promotedFrom: from });
+  buildAndPublish({ version: stable, channelName: null, promotedFrom: from, publishedAt, assembledNotes });
 
   if (dryRun) {
     rollback({ bumped, committed: false });

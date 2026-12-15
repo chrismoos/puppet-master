@@ -104,15 +104,27 @@ export async function logout(): Promise<void> {
   forgetAccessToken();
 }
 
+export interface ReleaseNoteEntry {
+  version: string;
+  publishedAt: string | null;
+  notes: string;
+}
+
 export interface BuildInfo {
   version: string;
   gitRev: string;
   /** The release channel `pm update` on the controller host follows. */
   channel: string;
+  /** Whether the daemon polls its release channel automatically. */
+  updateCheckEnabled: boolean;
   /** The newest version published on that channel, when the daemon has read one. */
   latestVersion: string | null;
+  /** ISO-8601 timestamp when the newest release was published, when known. */
+  latestPublishedAt: string | null;
   /** The published version that is newer than this build, when there is one. */
   updateAvailable: string | null;
+  /** Curated notification notes for releases newer than this build, newest first. */
+  updateNotes: ReleaseNoteEntry[];
   /** When the daemon last read the release manifest, in Unix milliseconds. */
   latestCheckedAtUnixMs: number | null;
   /** Port hosts connect to, or null when this controller serves none. */
@@ -131,6 +143,45 @@ export interface BuildInfo {
   forwardMount: "path-prefix" | "share-domain" | "per-forward-port" | null;
 }
 
+function parseUpdateNotes(raw: unknown): ReleaseNoteEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: ReleaseNoteEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as { version?: unknown; publishedAt?: unknown; notes?: unknown };
+    if (typeof record.version !== "string" || typeof record.notes !== "string") continue;
+    const notes = record.notes.trim();
+    if (!notes) continue;
+    entries.push({
+      version: record.version,
+      publishedAt: typeof record.publishedAt === "string" ? record.publishedAt : null,
+      notes,
+    });
+  }
+  return entries;
+}
+
+function parseBuildInfo(
+  body: Partial<BuildInfo> & { forwardMount?: { mode?: string } },
+): BuildInfo {
+  return {
+    version: body.version ?? "",
+    gitRev: body.gitRev ?? "",
+    channel: body.channel ?? "stable",
+    updateCheckEnabled: body.updateCheckEnabled ?? true,
+    latestVersion: body.latestVersion ?? null,
+    latestPublishedAt: typeof body.latestPublishedAt === "string" ? body.latestPublishedAt : null,
+    updateAvailable: body.updateAvailable ?? null,
+    updateNotes: parseUpdateNotes(body.updateNotes),
+    latestCheckedAtUnixMs: body.latestCheckedAtUnixMs ?? null,
+    hostPlanePort: body.hostPlanePort ?? null,
+    publicUrl: body.publicUrl ?? null,
+    installCommand: body.installCommand ?? "",
+    platform: body.platform ?? "",
+    forwardMount: (body.forwardMount?.mode as BuildInfo["forwardMount"]) ?? null,
+  };
+}
+
 export async function fetchVersion(): Promise<BuildInfo | null> {
   try {
     const res = await fetch("/api/version");
@@ -138,20 +189,24 @@ export async function fetchVersion(): Promise<BuildInfo | null> {
     const body = (await res.json()) as Partial<BuildInfo> & {
       forwardMount?: { mode?: string };
     };
-    return {
-      version: body.version ?? "",
-      gitRev: body.gitRev ?? "",
-      channel: body.channel ?? "stable",
-      latestVersion: body.latestVersion ?? null,
-      updateAvailable: body.updateAvailable ?? null,
-      latestCheckedAtUnixMs: body.latestCheckedAtUnixMs ?? null,
-      hostPlanePort: body.hostPlanePort ?? null,
-      publicUrl: body.publicUrl ?? null,
-      installCommand: body.installCommand ?? "",
-      platform: body.platform ?? "",
-      forwardMount: (body.forwardMount?.mode as BuildInfo["forwardMount"]) ?? null,
-    };
+    return parseBuildInfo(body);
   } catch {
     return null;
   }
+}
+
+export async function checkVersion(): Promise<BuildInfo> {
+  const res = await authedFetch("/api/version/check", { method: "POST" });
+  if (!res.ok) {
+    const reason = await refusalReason(res);
+    throw new Error(reason ?? `update check failed (${res.status})`);
+  }
+  const body = (await res.json()) as Partial<BuildInfo> & {
+    forwardMount?: { mode?: string };
+  };
+  const info = parseBuildInfo(body);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("pm:version-refresh"));
+  }
+  return info;
 }

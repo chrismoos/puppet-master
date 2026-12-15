@@ -7,9 +7,28 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
 fi
 
 client_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$client_dir/../.." && pwd)
 target_dir=${CARGO_TARGET_DIR:-"$HOME/.cache/pm-client"}
 mkdir -p "$target_dir"
 target_dir=$(CDPATH= cd -- "$target_dir" && pwd)
+
+sep=$(printf '\037')
+cargo_home_dir="${CARGO_HOME:-$HOME/.cargo}"
+rustup_home_dir="${RUSTUP_HOME:-$HOME/.rustup}"
+remap_flags=""
+if [ -n "${HOME:-}" ] && [ "$HOME" != "/" ]; then
+    remap_flags="--remap-path-prefix=${HOME}=/home${sep}"
+fi
+remap_flags="${remap_flags}--remap-path-prefix=${target_dir}=/target${sep}--remap-path-prefix=${cargo_home_dir}=/cargo${sep}--remap-path-prefix=${rustup_home_dir}=/rustup${sep}--remap-path-prefix=${repo_root}=/src"
+if [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
+    export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS}${sep}${remap_flags}"
+elif [ -n "${RUSTFLAGS:-}" ]; then
+    existing_encoded=$(printf '%s' "$RUSTFLAGS" | tr ' ' '\037')
+    export CARGO_ENCODED_RUSTFLAGS="${existing_encoded}${sep}${remap_flags}"
+    unset RUSTFLAGS
+else
+    export CARGO_ENCODED_RUSTFLAGS="${remap_flags}"
+fi
 
 cargo build --release --locked --manifest-path "$client_dir/Cargo.toml" --target-dir "$target_dir" --target aarch64-apple-darwin --bin pm-client >&2
 bundle="$target_dir/Puppet Master.app"

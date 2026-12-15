@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- [Daemon] Release manifests carry optional curated release notes, automatic update checks can be disabled (`updates.check_enabled`), and the browser WASM client is served at `/next/`.
+
+- [Web] The topbar shows an `Update` button beside the version, displays curated release notes, and adds an automatic-checks toggle and `Check now` in Settings → About.
+
+- [Desktop] Checks for desktop updates with selectable channels, shows curated release notes alongside controller updates, and supports one-click update and relaunch on macOS.
+
 - [Daemon] Agents are no longer offered the plan tools, so they cannot create plans or present plan decisions. Existing plans stay readable in the dashboard.
 
 - [Web] Model profiles are one account and one model name. A seeded endpoint fills its API URLs, and a custom endpoint takes the URLs you type. A custom endpoint with an omitted API URL drops that API, including an older entry that only pinned a model on the agent's own endpoint. The session tab strip shows the profile beside the worker, and New session keeps the model profile with the role, project, worker, and agent.

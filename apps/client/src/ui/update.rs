@@ -399,13 +399,30 @@ impl App {
                         .fields
                         .insert(format!("setting-status:{key}"), "Saved.".into());
                     self.api(Request::Page("daemon".into()), "GET", "api/settings", None);
+                    if key == "updates.check_enabled" {
+                        self.api(Request::Build, "GET", "api/version", None);
+                        self.api(Request::Page("about".into()), "GET", "api/version", None);
+                    }
                 }
                 Request::RevokeDevice(_) => self.load_devices(),
                 Request::Catalog(id) => self.catalog_http_result(id, None),
                 Request::Directory(target, version) => {
                     self.directory_result(target, version, Some(&value))
                 }
-                Request::Build => self.data.build = (*value).clone(),
+                Request::Build => {
+                    self.data.build = (*value).clone();
+                    self.ui
+                        .client_update
+                        .sync_controller_notes(&self.data.build);
+                }
+                Request::CheckVersion => {
+                    self.ui.fields.remove("about:check-error");
+                    self.data.build = (*value).clone();
+                    self.ui.pages.insert("about".into(), (*value).clone());
+                    self.ui
+                        .client_update
+                        .sync_controller_notes(&self.data.build);
+                }
                 Request::Preference {
                     key,
                     value,
@@ -492,6 +509,9 @@ impl App {
                         self.ui.fields.remove(&format!("page-error:{key}"));
                         if key == "approvals" {
                             self.update_approval_alerts(&value);
+                        }
+                        if key == "about" {
+                            self.ui.client_update.sync_controller_notes(&value);
                         }
                         let panel = key == "connection-calls"
                             || key == "connections"
@@ -610,6 +630,11 @@ impl App {
                         .insert(super::devices::ERROR_KEY.into(), error);
                 } else if let Request::Setting(key) = &request {
                     self.discard_failed_selection(key);
+                    if key == "updates.check_enabled" {
+                        self.ui
+                            .fields
+                            .insert("about:check-error".into(), error.clone());
+                    }
                     self.ui
                         .fields
                         .insert(format!("setting-status:{key}"), error);
@@ -626,6 +651,8 @@ impl App {
                     if self.ui.latest.get(key) == Some(&id) {
                         self.ui.fields.insert(format!("page-error:{key}"), error);
                     }
+                } else if matches!(request, Request::CheckVersion) {
+                    self.ui.fields.insert("about:check-error".into(), error);
                 } else if matches!(request, Request::Password) {
                     self.ui.fields.insert("password:error".into(), error);
                 } else if matches!(request, Request::Notifications) {
@@ -1521,8 +1548,152 @@ impl App {
             }
             #[cfg(target_arch = "wasm32")]
             Action::ShareOpenResult(Ok(())) => {}
+            Action::CheckAllUpdates => {
+                self.ui.fields.remove("about:check-error");
+                self.api(Request::CheckVersion, "POST", "api/version/check", None);
+                return self.check_client_update();
+            }
+            Action::RefreshVersion => {
+                self.api(Request::Build, "GET", "api/version", None);
+                self.api(Request::Page("about".into()), "GET", "api/version", None);
+            }
+            Action::SetControllerAutoCheck(enabled) => {
+                const REENABLE_VERSION_REFRESH_MS: u64 = 800;
+                if self.ui.requests.values().any(|request| {
+                    matches!(request, Request::Setting(key) if key == "updates.check_enabled")
+                }) {
+                    return Task::none();
+                }
+                self.ui.fields.remove("about:check-error");
+                self.api(
+                    Request::Setting("updates.check_enabled".into()),
+                    "PUT",
+                    "api/settings/updates.check_enabled",
+                    Some(serde_json::json!({
+                        "value": if enabled { "true" } else { "false" }
+                    })),
+                );
+                if enabled {
+                    return Task::perform(crate::wait_ms(REENABLE_VERSION_REFRESH_MS), |()| {
+                        Message::Ui(Action::RefreshVersion)
+                    });
+                }
+            }
+            Action::CheckClientUpdate => return self.check_client_update(),
+            Action::SetClientAutoCheck(enabled) => {
+                self.ui.client_update.set_auto_check(enabled);
+                if enabled {
+                    return self.check_client_update();
+                }
+            }
+            Action::SetClientUpdateChannel(channel) => {
+                self.ui.client_update.set_channel(&channel);
+                if self.ui.client_update.auto_check {
+                    return self.check_client_update();
+                }
+            }
+            Action::StartClientUpdate => return self.start_client_update(),
+            Action::CancelClientUpdate => self.ui.client_update.cancel(),
+            Action::RelaunchClient => return self.relaunch_client(),
+            Action::OpenClientDmg => {
+                let base = crate::client_update::release_base_url();
+                if let Some(url) = self
+                    .ui
+                    .client_update
+                    .update_available()
+                    .and_then(|rel| rel.dmg_url(&base))
+                {
+                    open(&url);
+                }
+            }
         }
         Task::none()
+    }
+
+    pub fn check_client_update(&mut self) -> Task<Message> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Task::none()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.ui.client_update.check_generation += 1;
+            let generation = self.ui.client_update.check_generation;
+            let channel = self.ui.client_update.channel.clone();
+            self.ui.client_update.checking = true;
+            self.ui.client_update.last_check_error = None;
+            Task::perform(
+                crate::client_update::fetch_client_release(channel),
+                move |result| {
+                    Message::ClientUpdate(crate::client_update::Event::CheckFinished {
+                        generation,
+                        checked_at_unix_ms: super::state::now(),
+                        result,
+                    })
+                },
+            )
+        }
+    }
+
+    fn start_client_update(&mut self) -> Task<Message> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Task::none()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.ui.client_update.phase.is_busy() {
+                return Task::none();
+            }
+            let Some(release) = self.ui.client_update.update_available().cloned() else {
+                return Task::none();
+            };
+            let crate::client_update::Installability::WritableAppBundle { app_path } =
+                self.ui.client_update.installability.clone()
+            else {
+                return Task::none();
+            };
+            self.ui.client_update.install_generation += 1;
+            let generation = self.ui.client_update.install_generation;
+            let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+            self.ui.client_update.cancel_install = Some(cancel_tx);
+            let total = release
+                .artifact_for_this_host()
+                .and_then(|artifact| artifact.size_bytes);
+            self.ui.client_update.phase = crate::client_update::InstallPhase::Downloading {
+                downloaded: 0,
+                total,
+            };
+            crate::client_update::start_download_and_install(
+                generation, release, app_path, cancel_rx,
+            )
+            .map(Message::ClientUpdate)
+        }
+    }
+
+    fn relaunch_client(&mut self) -> Task<Message> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Task::none()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let crate::client_update::InstallPhase::ReadyToRelaunch {
+                app_path,
+                backup_path,
+                ..
+            } = self.ui.client_update.phase.clone()
+            else {
+                return Task::none();
+            };
+            match crate::client_update::spawn_relaunch_helper(&app_path, backup_path.as_deref()) {
+                Ok(()) => iced::exit(),
+                Err(error) => {
+                    self.ui.client_update.phase = crate::client_update::InstallPhase::Failed(error);
+                    Task::none()
+                }
+            }
+        }
     }
     pub fn select_terminal(&mut self, id: u64) {
         let Some(terminal) = self.terminals.get(&id) else {

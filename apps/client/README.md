@@ -22,7 +22,19 @@ xcrun notarytool store-credentials pm-notary --apple-id <apple id> --team-id <te
 APPLE_TEAM_ID=<team id> PM_NOTARY_PROFILE=pm-notary make client-dmg
 ```
 
-The image is written to `apps/client/dist/`.
+The image and stapled update archive are written to `apps/client/dist/`.
+
+To publish a signed desktop client release for in-app updates:
+
+```sh
+make client-publish                     # stable patch release
+make client-publish CHANNEL=dev         # pre-release on dev channel
+```
+
+Put optional release notes in `apps/client/release-notes/v<version>.md` (or
+pass `--notes <file>` via `PUBLISH_FLAGS`). The desktop app checks the channel
+selected in Settings → About and updates `Puppet Master.app` in place when
+writable, falling back to the `.dmg` otherwise.
 
 ## Browser build
 
@@ -45,4 +57,6 @@ make client-test
 ## Fonts
 
 The interface uses Inter and JetBrains Mono, both under the SIL Open Font
-License 1.1. Their licenses are in `fonts/LICENSE` and `terminal/fonts/OFL.txt`.
+License 1.1, plus a renamed UI symbol fallback subset derived from DejaVu
+Sans and DejaVu Sans Mono under the Bitstream Vera / DejaVu license. Their
+licenses are in `fonts/LICENSE` and `terminal/fonts/OFL.txt`.

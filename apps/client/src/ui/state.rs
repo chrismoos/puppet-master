@@ -189,6 +189,16 @@ pub enum Action {
     SpawnSubmit,
     SpawnInstall,
     SpawnCancelInstall,
+    CheckAllUpdates,
+    RefreshVersion,
+    SetControllerAutoCheck(bool),
+    CheckClientUpdate,
+    SetClientAutoCheck(bool),
+    SetClientUpdateChannel(String),
+    StartClientUpdate,
+    CancelClientUpdate,
+    RelaunchClient,
+    OpenClientDmg,
 }
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -223,6 +233,7 @@ pub enum Request {
     Enrollment(u64),
     Worker(u64, super::workers::Operation),
     Build,
+    CheckVersion,
     Directory(super::directories::Target, u64),
     Catalog(u64),
     RevokeDevice(String),
@@ -336,6 +347,7 @@ pub struct Ui {
     pub terminal_picker: super::terminal_picker::Picker,
     pub scroll_fade: super::scroll_fade::Activity,
     pub file_drop: super::file_drop::Drops,
+    pub client_update: crate::client_update::State,
 }
 impl Default for Ui {
     fn default() -> Self {
@@ -413,6 +425,7 @@ impl Default for Ui {
             terminal_picker: Default::default(),
             scroll_fade: Default::default(),
             file_drop: Default::default(),
+            client_update: crate::client_update::State::new(),
         }
     }
 }

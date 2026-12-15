@@ -1,15 +1,20 @@
 fn main() {
     emit_git_revision();
+    println!("cargo:rerun-if-env-changed=PM_RELEASE_PUBKEY");
 
     // rust-embed requires the UI dist folder to exist at compile time,
     // even for debug builds that read it from disk at runtime.
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let dist = std::path::Path::new(&manifest_dir).join("../../web/dist");
     std::fs::create_dir_all(&dist).expect("create web/dist placeholder");
+    let next_dist = std::path::Path::new(&manifest_dir).join("../../apps/client/web-dist");
+    std::fs::create_dir_all(&next_dist).expect("create apps/client/web-dist placeholder");
 
     if std::env::var("PROFILE").as_deref() == Ok("release") {
         println!("cargo:rerun-if-changed={}", dist.display());
         emit_rerun_recursive(&dist);
+        println!("cargo:rerun-if-changed={}", next_dist.display());
+        emit_rerun_recursive(&next_dist);
     }
 }
 

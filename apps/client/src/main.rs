@@ -19,6 +19,7 @@ mod pane_layout;
 mod pane_tree;
 use pane_layout::View as PaneView;
 mod browser_pane;
+mod client_update;
 mod slot;
 mod terminal_widget;
 mod ui;
@@ -201,6 +202,39 @@ fn browser_startup_recognizes_dashboard_session_links() {
     );
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn controller_base_url(href: &str) -> Option<String> {
+    const NEXT_MOUNT_SUFFIX: &str = "/next/";
+    let mut base = url::Url::parse(href).ok()?.join(".").ok()?;
+    if base.path().ends_with(NEXT_MOUNT_SUFFIX) {
+        let trimmed = &base.path()[..base.path().len() - NEXT_MOUNT_SUFFIX.len() + 1];
+        let trimmed = trimmed.to_owned();
+        base.set_path(&trimmed);
+    }
+    Some(base.to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn controller_base_url_strips_next_mount_and_keeps_forward_prefix() {
+    assert_eq!(
+        controller_base_url("https://pm.example/").as_deref(),
+        Some("https://pm.example/")
+    );
+    assert_eq!(
+        controller_base_url("https://pm.example/next/").as_deref(),
+        Some("https://pm.example/")
+    );
+    assert_eq!(
+        controller_base_url("https://pm.example/forwards/17/next/").as_deref(),
+        Some("https://pm.example/forwards/17/")
+    );
+    assert_eq!(
+        controller_base_url("https://pm.example/forwards/17/").as_deref(),
+        Some("https://pm.example/forwards/17/")
+    );
+}
+
 #[cfg(target_arch = "wasm32")]
 fn options() -> Options {
     let location = web_sys::window().unwrap().location();
@@ -209,11 +243,7 @@ fn options() -> Options {
     let fragment = location.hash().unwrap_or_default();
     Options {
         controller: params.get("controller").unwrap_or_else(|| {
-            url::Url::parse(&location.href().unwrap_or_default())
-                .ok()
-                .and_then(|url| url.join(".").ok())
-                .map(|url| url.to_string())
-                .unwrap_or_default()
+            controller_base_url(&location.href().unwrap_or_default()).unwrap_or_default()
         }),
         session: initial_web_session(&fragment, params.get("session").as_deref()),
         web_session_view: web_session_view(&fragment),
@@ -237,6 +267,21 @@ fn notification_clicks() -> Option<Subscription<Message>> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     return Some(Subscription::run(ui::os_notifications::clicks).map(Message::NotificationClicked));
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    None
+}
+
+fn client_update_poll(app: &App) -> Option<Subscription<Message>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.ui.client_update.auto_check && client_update::updates_enabled() {
+        return Some(
+            iced::time::every(Duration::from_secs(
+                client_update::CLIENT_CHECK_INTERVAL_SECS,
+            ))
+            .map(|_| Message::Ui(ui::state::Action::CheckClientUpdate)),
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = app;
     None
 }
 
@@ -322,6 +367,7 @@ fn main() -> iced::Result {
         .font(include_bytes!("../fonts/InterfaceSans-Medium.ttf").as_slice())
         .font(include_bytes!("../fonts/InterfaceSans-SemiBold.ttf").as_slice())
         .font(include_bytes!("../fonts/InterfaceSans-Bold.ttf").as_slice())
+        .font(include_bytes!("../fonts/InterfaceSymbols-Regular.ttf").as_slice())
         .run();
     ui::local_preferences::flush();
     result
@@ -338,6 +384,7 @@ fn allocate_browser_frame(
 #[derive(Clone)]
 enum Message {
     Ui(ui::state::Action),
+    ClientUpdate(client_update::Event),
     Address(String),
     Username(String),
     Password(String),
@@ -813,6 +860,10 @@ impl App {
                 |_| Message::Quit,
             ));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !cfg!(test) && app.ui.client_update.auto_check && client_update::updates_enabled() {
+            tasks.push(app.check_client_update());
+        }
         (app, Task::batch(tasks))
     }
     fn connect(&mut self) {
@@ -1175,7 +1226,8 @@ impl App {
             .chain(web_route_changes())
             .chain(page_pump(self))
             .chain(drag_pointer_poll(self))
-            .chain(notification_clicks()),
+            .chain(notification_clicks())
+            .chain(client_update_poll(self)),
         )
     }
     #[cfg(target_arch = "wasm32")]
@@ -1328,6 +1380,7 @@ impl App {
                 return ui::controls::focus(id, modal);
             }
             Message::Ui(action) => return self.ui_update(action),
+            Message::ClientUpdate(event) => self.ui.client_update.apply_event(event),
             Message::FileDrop(event) => return self.file_drop(event),
             Message::Address(value) if !self.pending => {
                 self.address = value;

@@ -216,15 +216,40 @@ function ForwardHandoff({ onUnauthenticated }: { onUnauthenticated: () => void }
   </div></div>;
 }
 
+const VERSION_REFRESH_MS = 30 * 60 * 1000;
+
 function TopbarBuild() {
   const [build, setBuild] = useState<BuildInfo | null>(null);
   useEffect(() => {
     let live = true;
-    void fetchVersion().then((b) => {
-      if (live) setBuild(b);
-    });
+    let lastFetch = 0;
+    const load = () => {
+      lastFetch = Date.now();
+      void fetchVersion().then((b) => {
+        if (live && b) setBuild(b);
+      });
+    };
+    load();
+    const timer = window.setInterval(load, VERSION_REFRESH_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastFetch >= VERSION_REFRESH_MS) {
+        load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    let refreshTimer: number | null = null;
+    const onRefresh = () => {
+      load();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(load, 800);
+    };
+    window.addEventListener("pm:version-refresh", onRefresh);
     return () => {
       live = false;
+      window.clearInterval(timer);
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pm:version-refresh", onRefresh);
     };
   }, []);
   return <BuildStamp build={build} />;

@@ -17,6 +17,116 @@ const BOLD_ITALIC: &[u8] = include_bytes!("../fonts/JetBrainsMono-BoldItalic.ttf
 /// Prompt and powerline icons, the same symbols font the web terminal uses.
 const SYMBOLS: &[u8] = include_bytes!("../fonts/SymbolsNerdFontMono-Regular.ttf");
 
+#[cfg(target_arch = "wasm32")]
+mod browser_glyph {
+    use super::{Face, Glyph, GlyphImage};
+    use js_sys::{Reflect, Uint8Array};
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = pmClientBrowserGlyph)]
+        fn measure(px: f32, bold: bool, italic: bool, text: &str) -> f32;
+        #[wasm_bindgen(js_namespace = pmClientBrowserGlyph)]
+        fn rasterize(px: f32, bold: bool, italic: bool, text: &str, offset: f32) -> JsValue;
+    }
+
+    pub fn advance(px: f32, face: Face, text: &str) -> f32 {
+        measure(px, face.is_bold(), face.is_italic(), text)
+    }
+
+    pub fn draw(px: f32, face: Face, text: &str, offset: f32) -> Option<Glyph> {
+        let value = rasterize(px, face.is_bold(), face.is_italic(), text, offset);
+        if value.is_null() || value.is_undefined() {
+            return None;
+        }
+        let width = Reflect::get(&value, &JsValue::from_str("width"))
+            .ok()?
+            .as_f64()? as u32;
+        let height = Reflect::get(&value, &JsValue::from_str("height"))
+            .ok()?
+            .as_f64()? as u32;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let left = Reflect::get(&value, &JsValue::from_str("left"))
+            .ok()?
+            .as_f64()? as i32;
+        let top = Reflect::get(&value, &JsValue::from_str("top"))
+            .ok()?
+            .as_f64()? as i32;
+        let color = Reflect::get(&value, &JsValue::from_str("color"))
+            .ok()?
+            .as_bool()
+            .unwrap_or(false);
+        let bytes =
+            Uint8Array::new(&Reflect::get(&value, &JsValue::from_str("bytes")).ok()?).to_vec();
+        let pixels = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        let image = if color {
+            if bytes.len() != pixels.checked_mul(4)? {
+                return None;
+            }
+            GlyphImage::Color(bytes)
+        } else {
+            if bytes.len() != pixels {
+                return None;
+            }
+            GlyphImage::Mask(bytes)
+        };
+        Some(Glyph {
+            width,
+            height,
+            left,
+            top,
+            image,
+        })
+    }
+}
+
+/// Splits a fallback run into clusters so variation selectors, skin-tone
+/// modifiers, and ZWJ sequences stay attached to their base character.
+#[cfg(any(target_arch = "wasm32", test))]
+fn split_clusters(text: &str) -> Vec<(usize, &str)> {
+    const VARIATION_SELECTOR_TEXT: char = '\u{FE0E}';
+    const VARIATION_SELECTOR_EMOJI: char = '\u{FE0F}';
+    const KEYCAP_COMBINING: char = '\u{20E3}';
+    const ZERO_WIDTH_JOINER: char = '\u{200D}';
+    const SKIN_TONE_FIRST: char = '\u{1F3FB}';
+    const SKIN_TONE_LAST: char = '\u{1F3FF}';
+
+    let is_extender = |ch: char| {
+        matches!(
+            ch,
+            VARIATION_SELECTOR_TEXT | VARIATION_SELECTOR_EMOJI | KEYCAP_COMBINING | SKIN_TONE_FIRST
+                ..=SKIN_TONE_LAST
+        )
+    };
+
+    let mut out = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, first)) = chars.next() {
+        let mut end = start + first.len_utf8();
+        while let Some(&(next_idx, next_ch)) = chars.peek() {
+            if is_extender(next_ch) {
+                chars.next();
+                end = next_idx + next_ch.len_utf8();
+            } else if next_ch == ZERO_WIDTH_JOINER {
+                chars.next();
+                end = next_idx + next_ch.len_utf8();
+                if let Some((joined_idx, joined_ch)) = chars.next() {
+                    end = joined_idx + joined_ch.len_utf8();
+                }
+            } else {
+                break;
+            }
+        }
+        out.push((start, &text[start..end]));
+    }
+    out
+}
+
 /// Which of the four faces a cell is drawn in.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Face {
@@ -34,6 +144,16 @@ impl Face {
             (false, true) => Face::Italic,
             (true, true) => Face::BoldItalic,
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn is_bold(self) -> bool {
+        matches!(self, Face::Bold | Face::BoldItalic)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn is_italic(self) -> bool {
+        matches!(self, Face::Italic | Face::BoldItalic)
     }
 
     fn data(self) -> &'static [u8] {
@@ -336,6 +456,8 @@ pub fn subpixel(x: f32) -> (f32, u8) {
 pub enum FontKey {
     Face(Face),
     Fallback(u32),
+    #[cfg(target_arch = "wasm32")]
+    Browser(Face),
 }
 
 /// A glyph placed by shaping a run: its pen offset from the run's start in
@@ -358,6 +480,10 @@ pub struct Fonts {
     shaper: swash::shape::ShapeContext,
     fallbacks: Fallbacks,
     shaped: HashMap<(Face, String), (Vec<ShapedGlyph>, f32)>,
+    #[cfg(target_arch = "wasm32")]
+    browser_glyphs: Vec<String>,
+    #[cfg(target_arch = "wasm32")]
+    browser_glyph_ids: HashMap<String, u16>,
 }
 
 impl Fonts {
@@ -369,7 +495,25 @@ impl Fonts {
             shaper: swash::shape::ShapeContext::new(),
             fallbacks: Fallbacks::new(),
             shaped: HashMap::new(),
+            #[cfg(target_arch = "wasm32")]
+            browser_glyphs: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            browser_glyph_ids: HashMap::new(),
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn register_browser_glyph(&mut self, cluster: &str) -> u16 {
+        if let Some(&id) = self.browser_glyph_ids.get(cluster) {
+            return id;
+        }
+        let Ok(next) = u16::try_from(self.browser_glyphs.len() + 1) else {
+            return 0;
+        };
+        let owned = cluster.to_owned();
+        self.browser_glyphs.push(owned.clone());
+        self.browser_glyph_ids.insert(owned, next);
+        next
     }
 
     pub fn px(&self) -> f32 {
@@ -425,20 +569,44 @@ impl Fonts {
         if in_web_face(ch) && face.font().charmap().map(ch) != 0 {
             return FontKey::Face(face);
         }
-        self.fallbacks
-            .index_for(ch)
-            .map_or(FontKey::Face(face), FontKey::Fallback)
+        if let Some(index) = self.fallbacks.index_for(ch) {
+            return FontKey::Fallback(index);
+        }
+        if face.font().charmap().map(ch) != 0 {
+            return FontKey::Face(face);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut buf = [0u8; 4];
+            let _ = self.register_browser_glyph(ch.encode_utf8(&mut buf));
+            FontKey::Browser(face)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            FontKey::Face(face)
+        }
     }
 
     fn font_of(&self, key: FontKey) -> Option<FontRef<'_>> {
         match key {
             FontKey::Face(face) => Some(face.font()),
             FontKey::Fallback(index) => self.fallbacks.faces.get(index as usize)?.font(),
+            #[cfg(target_arch = "wasm32")]
+            FontKey::Browser(_) => None,
         }
     }
 
     /// The glyph id `key` maps `ch` to.
     pub fn glyph_id(&self, key: FontKey, ch: char) -> u16 {
+        #[cfg(target_arch = "wasm32")]
+        if matches!(key, FontKey::Browser(_)) {
+            let mut buf = [0u8; 4];
+            return self
+                .browser_glyph_ids
+                .get(ch.encode_utf8(&mut buf))
+                .copied()
+                .unwrap_or(0);
+        }
         self.font_of(key).map_or(0, |font| font.charmap().map(ch))
     }
 
@@ -470,6 +638,34 @@ impl Fonts {
         let mut glyphs = Vec::new();
         let mut pen = 0.0;
         for (key, start, end) in segments {
+            #[cfg(target_arch = "wasm32")]
+            if let FontKey::Browser(browser_face) = key {
+                let fallback_width = self.metrics().width;
+                for (rel, cluster) in split_clusters(&text[start..end]) {
+                    let id = self.register_browser_glyph(cluster);
+                    let measured = browser_glyph::advance(self.px, browser_face, cluster);
+                    let advance = if measured > 0.0 {
+                        measured
+                    } else {
+                        let cols = cluster
+                            .chars()
+                            .next()
+                            .and_then(unicode_width::UnicodeWidthChar::width)
+                            .unwrap_or(1)
+                            .max(1);
+                        fallback_width * cols as f32
+                    };
+                    glyphs.push(ShapedGlyph {
+                        font: key,
+                        id,
+                        x: pen,
+                        y: 0.0,
+                        source: start + rel,
+                    });
+                    pen += advance;
+                }
+                continue;
+            }
             let Some(font) = (match key {
                 FontKey::Face(face) => Some(face.font()),
                 FontKey::Fallback(index) => self
@@ -477,6 +673,8 @@ impl Fonts {
                     .faces
                     .get(index as usize)
                     .and_then(|face| face.font()),
+                #[cfg(target_arch = "wasm32")]
+                FontKey::Browser(_) => None,
             }) else {
                 continue;
             };
@@ -501,9 +699,16 @@ impl Fonts {
     /// Rasterizes glyph `id` of `key`, shifted right by `offset` pixels.
     pub fn rasterize_id(&mut self, key: FontKey, id: u16, offset: f32) -> Option<Glyph> {
         let px = self.px;
+        #[cfg(target_arch = "wasm32")]
+        if let FontKey::Browser(browser_face) = key {
+            let cluster = self.browser_glyphs.get(id.checked_sub(1)? as usize)?;
+            return browser_glyph::draw(px, browser_face, cluster, offset);
+        }
         let font = match key {
             FontKey::Face(face) => face.font(),
             FontKey::Fallback(index) => self.fallbacks.faces.get(index as usize)?.font()?,
+            #[cfg(target_arch = "wasm32")]
+            FontKey::Browser(_) => return None,
         };
         Self::draw(&mut self.context, px, font, id, offset)
     }
@@ -640,5 +845,12 @@ mod tests {
         assert!(image_of(Content::Color, 2, 2, vec![7; 4]).is_none());
         assert!(image_of(Content::Mask, 2, 2, vec![9; 16]).is_none());
         assert!(image_of(Content::SubpixelMask, 2, 2, vec![1; 16]).is_none());
+    }
+
+    #[test]
+    fn browser_fallback_clusters_keep_symbols_separate_and_join_variation_sequences() {
+        assert_eq!(split_clusters("⏵⏵"), vec![(0, "⏵"), (3, "⏵")]);
+        assert_eq!(split_clusters("⚠️"), vec![(0, "⚠️")]);
+        assert_eq!(split_clusters("🧑‍💻a"), vec![(0, "🧑‍💻"), (11, "a")]);
     }
 }

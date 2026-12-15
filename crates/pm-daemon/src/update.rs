@@ -11,7 +11,7 @@
 
 use anyhow::{bail, Context, Result};
 use base64::Engine as _;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,18 @@ use crate::pm_build_version;
 pub const RELEASE_BASE_URL: &str = "https://dl.puppet-master.xyz";
 
 /// The release key's public half, base64 encoded.
-const RELEASE_PUBLIC_KEY: &str = include_str!("release_pubkey.txt");
+const RELEASE_PUBLIC_KEY: &str = match option_env!("PM_RELEASE_PUBKEY") {
+    Some(key) if !key.is_empty() => key,
+    _ => include_str!("release_pubkey.txt"),
+};
+
+pub fn release_base_url() -> String {
+    std::env::var("PM_BASE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| RELEASE_BASE_URL.to_owned())
+}
 /// What the key file ships as before a release key exists.
 const KEY_UNSET: &str = "unset";
 
@@ -36,6 +47,16 @@ pub const STABLE_CHANNEL: &str = "stable";
 /// Names a channel pointer can never have, because each already means
 /// something in the store.
 const RESERVED_CHANNEL_NAMES: &[&str] = &[STABLE_CHANNEL, "latest", CHANNELS_DIR];
+
+/// Curated notification notes for one published release.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseNote {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    pub notes: String,
+}
 
 /// One release, as published in `latest.json`, in a channel pointer, and
 /// in each version's own `release.json`.
@@ -55,6 +76,12 @@ pub struct Release {
     /// than released directly.
     #[serde(default)]
     pub promoted_from: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub recent_notes: Vec<ReleaseNote>,
 }
 
 /// Which manifest to read.
@@ -79,10 +106,14 @@ impl<'a> Source<'a> {
     }
 
     fn url(self) -> String {
+        self.url_with_base(&release_base_url())
+    }
+
+    fn url_with_base(self, base: &str) -> String {
         match self {
-            Source::Stable => format!("{RELEASE_BASE_URL}/{LATEST_NAME}"),
-            Source::Channel(name) => format!("{RELEASE_BASE_URL}/{CHANNELS_DIR}/{name}.json"),
-            Source::Exact(version) => format!("{RELEASE_BASE_URL}/v{version}/{MANIFEST_NAME}"),
+            Source::Stable => format!("{base}/{LATEST_NAME}"),
+            Source::Channel(name) => format!("{base}/{CHANNELS_DIR}/{name}.json"),
+            Source::Exact(version) => format!("{base}/v{version}/{MANIFEST_NAME}"),
         }
     }
 }
@@ -114,6 +145,33 @@ impl Release {
                 target_triple()
             )
         })
+    }
+
+    /// Curated release notes strictly newer than `current_version`, newest first.
+    pub fn notes_since(&self, current_version: &str) -> Vec<ReleaseNote> {
+        let mut entries: Vec<ReleaseNote> = if !self.recent_notes.is_empty() {
+            self.recent_notes
+                .iter()
+                .filter(|entry| {
+                    !entry.notes.trim().is_empty() && is_upgrade(current_version, &entry.version)
+                })
+                .cloned()
+                .collect()
+        } else if let Some(notes) = self.notes.as_deref().filter(|text| !text.trim().is_empty()) {
+            if is_upgrade(current_version, &self.version) {
+                vec![ReleaseNote {
+                    version: self.version.clone(),
+                    published_at: self.published_at.clone(),
+                    notes: notes.to_string(),
+                }]
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        entries.sort_by(|a, b| Version::parse(&b.version).cmp(&Version::parse(&a.version)));
+        entries
     }
 }
 
@@ -343,7 +401,7 @@ pub async fn fetch_release(client: &reqwest::Client, source: Source<'_>) -> Resu
 /// signature and its digest agree with the manifest.
 pub async fn download_verified(client: &reqwest::Client, release: &Release) -> Result<Vec<u8>> {
     let artifact = release.artifact_for_this_host()?;
-    let url = format!("{RELEASE_BASE_URL}/{}", artifact.path);
+    let url = format!("{}/{}", release_base_url(), artifact.path);
     let binary = get(client, &url).await?;
     let signature = get(client, &format!("{url}.sig")).await?;
     let signature = String::from_utf8(signature).context("signature is not text")?;
@@ -542,6 +600,9 @@ mod tests {
             artifacts: std::collections::BTreeMap::new(),
             channel: None,
             promoted_from: None,
+            published_at: None,
+            notes: None,
+            recent_notes: Vec::new(),
         };
         latest.set(release, 1_700_000_000_000);
 
@@ -756,11 +817,60 @@ mod tests {
                 .unwrap();
         assert_eq!(release.channel, None);
         assert_eq!(release.promoted_from, None);
+        assert_eq!(release.published_at, None);
+        assert_eq!(release.notes, None);
+        assert!(release.recent_notes.is_empty());
         let release: Release = serde_json::from_str(
             r#"{"version":"0.10.0","protocolVersion":20,"artifacts":{},"channel":null,"promotedFrom":"0.10.0-dev.3"}"#,
         )
         .unwrap();
         assert_eq!(release.promoted_from.as_deref(), Some("0.10.0-dev.3"));
+    }
+
+    #[test]
+    fn notes_since_filters_recent_notes_strictly_above_current_version() {
+        let release: Release = serde_json::from_str(
+            r#"{
+                "version": "0.11.4",
+                "publishedAt": "2026-12-14T18:00:00Z",
+                "protocolVersion": 27,
+                "notes": "- Latest",
+                "recentNotes": [
+                    {"version": "0.11.2", "notes": "- Older skipped"},
+                    {"version": "0.11.4", "publishedAt": "2026-12-14T18:00:00Z", "notes": "- Latest"},
+                    {"version": "0.11.3", "notes": "- Middle"},
+                    {"version": "0.11.1", "notes": "- Already installed"}
+                ],
+                "artifacts": {}
+            }"#,
+        )
+        .unwrap();
+        let notes = release.notes_since("0.11.1+abc1234");
+        let versions: Vec<&str> = notes.iter().map(|n| n.version.as_str()).collect();
+        assert_eq!(versions, vec!["0.11.4", "0.11.3", "0.11.2"]);
+        assert!(release.notes_since("0.11.4").is_empty());
+    }
+
+    #[test]
+    fn notes_since_falls_back_to_top_level_notes_when_recent_notes_is_absent() {
+        let release: Release = serde_json::from_str(
+            r#"{
+                "version": "0.11.4",
+                "publishedAt": "2026-12-14T18:00:00Z",
+                "protocolVersion": 27,
+                "notes": "- Curated summary",
+                "artifacts": {}
+            }"#,
+        )
+        .unwrap();
+        let notes = release.notes_since("0.11.3");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].version, "0.11.4");
+        assert_eq!(notes[0].notes, "- Curated summary");
+        assert_eq!(
+            notes[0].published_at.as_deref(),
+            Some("2026-12-14T18:00:00Z")
+        );
     }
 
     /// A manifest that cannot be parsed must not be treated as newer, or
@@ -899,11 +1009,15 @@ impl LatestRelease {
         self.0.lock().unwrap().as_ref().map(|held| held.at_unix_ms)
     }
 
-    fn set(&self, release: Release, at_unix_ms: i64) {
+    pub fn set(&self, release: Release, at_unix_ms: i64) {
         *self.0.lock().unwrap() = Some(Checked {
             release,
             at_unix_ms,
         });
+    }
+
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = None;
     }
 
     /// Whether a newer build than this one has been published.
@@ -911,15 +1025,40 @@ impl LatestRelease {
         let release = self.get()?;
         is_upgrade(pm_build_version(), &release.version).then_some(release.version)
     }
+
+    pub fn update_notes(&self) -> Vec<ReleaseNote> {
+        self.get()
+            .map(|release| release.notes_since(pm_build_version()))
+            .unwrap_or_default()
+    }
 }
 
-/// Polls for the newest release on the host's channel. The daemon only
-/// reports what it finds: replacing a running daemon would end every
-/// agent session it holds, so applying an update stays an explicit act.
+/// Fetches the newest release manifest on demand, verifies its signature, and
+/// updates `latest`.
+pub async fn check_latest_once(latest: &LatestRelease, channel: Option<&str>) -> Result<Release> {
+    if !updates_enabled() {
+        bail!("this build carries no release key, so update checks are disabled");
+    }
+    let source = Source::for_channel(channel);
+    let client = reqwest::Client::builder()
+        .user_agent(format!("pm/{}", pm_build_version()))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .context("initializing update HTTP client")?;
+    let release = fetch_release(&client, source).await?;
+    latest.set(release.clone(), crate::daemon::now_unix_ms());
+    Ok(release)
+}
+
+/// Polls for the newest release on the host's channel while `enabled_rx` is
+/// true. The daemon only reports what it finds: replacing a running daemon
+/// would end every agent session it holds, so applying an update stays an
+/// explicit act.
 pub fn watch_latest(
     latest: std::sync::Arc<LatestRelease>,
     channel: Option<String>,
     every: std::time::Duration,
+    mut enabled_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     if !updates_enabled() {
         return;
@@ -933,11 +1072,29 @@ pub fn watch_latest(
             return;
         };
         loop {
+            if !*enabled_rx.borrow() {
+                latest.clear();
+                if enabled_rx.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            }
             match fetch_release(&client, source).await {
-                Ok(release) => latest.set(release, crate::daemon::now_unix_ms()),
+                Ok(release) => {
+                    if *enabled_rx.borrow() {
+                        latest.set(release, crate::daemon::now_unix_ms());
+                    }
+                }
                 Err(error) => tracing::debug!(%error, "could not read the release manifest"),
             }
-            tokio::time::sleep(every).await;
+            tokio::select! {
+                () = tokio::time::sleep(every) => {}
+                changed = enabled_rx.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+            }
         }
     });
 }

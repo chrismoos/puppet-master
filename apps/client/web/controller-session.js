@@ -1,3 +1,13 @@
+const NEXT_MOUNT_SUFFIX = "/next/";
+
+export function controllerBaseUrl(href) {
+  const base = new URL(".", href);
+  if (base.pathname.endsWith(NEXT_MOUNT_SUFFIX)) {
+    base.pathname = base.pathname.slice(0, -NEXT_MOUNT_SUFFIX.length + 1);
+  }
+  return base;
+}
+
 export async function restoreAccount(origin, accessToken, request = fetch) {
   let token;
   try {
@@ -9,7 +19,10 @@ export async function restoreAccount(origin, accessToken, request = fetch) {
   const response = await request(new URL("api/me", origin), {
     credentials: "include",
     cache: "no-store",
-    headers: { "X-Client-Access-Token": token },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Client-Access-Token": token,
+    },
   });
   if (response.status === 401 || response.status === 404) return null;
   if (!response.ok) throw Error(`Could not restore controller session (${response.status})`);
@@ -23,6 +36,7 @@ export async function authenticatedRequest(session, accessToken, url, init, requ
   async function send(token) {
     if (session.closed) throw Error("Disconnected");
     const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
     headers.set("X-Client-Access-Token", token);
     return request(url, { ...init, headers });
   }

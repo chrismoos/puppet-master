@@ -248,6 +248,8 @@ fn settings(app: &App) -> Vec<Setting> {
 fn category(key: &str) -> &str {
     if key.starts_with("spawn.") {
         "Agent terminal"
+    } else if key.starts_with("updates.") {
+        "Updates"
     } else if key.starts_with("supervisor.") {
         "Supervisors"
     } else if key.starts_with("voice.") {
@@ -263,6 +265,7 @@ fn title(key: &str) -> String {
         "spawn.fullscreen" => "Fullscreen alternate screen for Claude Code",
         "spawn.truecolor" => "24-bit truecolor",
         "spawn.program_status" => "Program Status (OSC 7501) reports",
+        "updates.check_enabled" => "Check for controller updates automatically",
         "supervisor.max_children" => "Concurrent children per supervisor",
         "mobile.access_token_ttl_minutes" => "Access token lifetime",
         "mobile.refresh_token_ttl_days" => "Refresh token lifetime",

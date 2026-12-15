@@ -782,31 +782,7 @@ fn topbar(app: &App) -> Element<'_, Message> {
     }))
     .width(28)
     .height(28);
-    let version = app
-        .data
-        .build
-        .get("version")
-        .and_then(|v| v.as_str())
-        .unwrap_or("…");
-    let stamp: Element<'_, Message> =
-        if super::settings::published_update(&app.data.build).is_some() {
-            button(
-                row![
-                    Icon::Download.svg(13.0, d.color("amber")),
-                    txt(d, format!("v{version}"), 11.0).color(d.color("amber"))
-                ]
-                .spacing(4)
-                .align_y(iced::Center),
-            )
-            .padding(0)
-            .style(design::quiet)
-            .on_press(Message::Ui(Action::Overlay(Overlay::ControllerUpdate)))
-            .into()
-        } else {
-            txt(d, format!("v{version}"), 11.0)
-                .color(d.color("muted"))
-                .into()
-        };
+    let stamp: Element<'_, Message> = super::client_updates::topbar_stamp(app);
     let mut content = row![
         button(brand)
             .padding(0)
@@ -3877,24 +3853,9 @@ fn overlay_view<'a>(app: &'a App, overlay: &'a Overlay) -> Element<'a, Message> 
             return space::horizontal().into()
         }
         Overlay::ControllerUpdate => {
-            let build = &app.data.build;
-            if let Some(latest) = super::settings::published_update(build) {
-                let running = build["version"].as_str().unwrap_or("unknown");
-                let channel = build["channel"].as_str().unwrap_or("unknown");
-                let mut detail = format!("channel {channel}");
-                if let Some(at) = build["latestCheckedAtUnixMs"].as_i64() {
-                    detail.push_str(&format!(
-                        " · checked {}",
-                        super::format::relative(app.ui.now.saturating_sub(at))
-                    ));
-                }
-                body = body
-                    .push(txt(d, format!("{running} → {latest}"), 16.0))
-                    .push(txt(d, detail, 12.0).color(d.color("muted")))
-                    .push(super::settings::update_instructions(d));
-            }
-            body = body.push(plain(d, "Close", Action::CloseOverlay));
-            "Update available"
+            let (heading, content) = super::client_updates::modal_body(app);
+            body = body.push(content);
+            heading
         }
         Overlay::ConnectionConfirm(id, operation) => {
             body = body.push(super::connection_actions::confirmation(
@@ -3996,28 +3957,50 @@ fn overlay_view<'a>(app: &'a App, overlay: &'a Overlay) -> Element<'a, Message> 
         }
         Overlay::Spawn(_) => "New session",
     };
-    container(
-        column![
-            row![
-                txt(d, title, 16.0).width(Fill),
-                icon(d, Icon::Close, Action::CloseOverlay)
-            ]
-            .align_y(iced::Center),
-            rule(d),
-            body
-        ]
-        .spacing(16),
-    )
-    .padding(22)
-    .width(if matches!(overlay, Overlay::Approval(_)) {
-        680
+    let is_update_modal = matches!(overlay, Overlay::ControllerUpdate);
+    let header_row = row![
+        txt(d, title, 16.0).width(Fill),
+        icon(d, Icon::Close, Action::CloseOverlay)
+    ]
+    .align_y(iced::Center);
+    let (header, divider, padding, width, max_height) = if is_update_modal {
+        let (modal_w, modal_h) = super::client_updates::modal_dimensions(app.ui.viewport);
+        let right_gutter = iced::Padding {
+            right: super::client_updates::MODAL_SCROLL_RIGHT_GUTTER,
+            ..Default::default()
+        };
+        (
+            Element::from(container(header_row).padding(right_gutter).width(Fill)),
+            Element::from(container(rule(d)).padding(right_gutter).width(Fill)),
+            iced::Padding {
+                top: super::client_updates::MODAL_PADDING,
+                right: super::client_updates::MODAL_SCROLL_OUTER_RIGHT_PADDING,
+                bottom: super::client_updates::MODAL_PADDING,
+                left: super::client_updates::MODAL_PADDING,
+            },
+            modal_w,
+            modal_h,
+        )
     } else {
-        520
-    })
-    .max_height(700)
-    .id(super::controls::MODAL_SCOPE)
-    .style(move |_| d.card())
-    .into()
+        (
+            Element::from(header_row),
+            rule(d),
+            iced::Padding::from(22.0),
+            if matches!(overlay, Overlay::Approval(_)) {
+                680.0
+            } else {
+                520.0
+            },
+            700.0,
+        )
+    };
+    container(column![header, divider, body].spacing(16))
+        .padding(padding)
+        .width(width)
+        .max_height(max_height)
+        .id(super::controls::MODAL_SCOPE)
+        .style(move |_| d.card())
+        .into()
 }
 
 #[cfg(test)]

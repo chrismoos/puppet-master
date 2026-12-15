@@ -5414,10 +5414,125 @@ async fn version_reports_no_release_until_the_manifest_has_been_read() {
     )
     .await;
 
+    assert_eq!(version["updateCheckEnabled"], true);
     assert!(version["latestVersion"].is_null());
+    assert!(version["latestPublishedAt"].is_null());
     assert!(version["updateAvailable"].is_null());
+    assert_eq!(version["updateNotes"], serde_json::json!([]));
     assert!(version["latestCheckedAtUnixMs"].is_null());
     assert!(!version["channel"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn disabling_update_checks_clears_cached_release_and_reports_disabled() {
+    let (daemon, _tmp) = test_daemon();
+    daemon.latest_release.set(
+        pm_daemon::update::Release {
+            version: "99.0.2".into(),
+            protocol_version: 27,
+            artifacts: std::collections::BTreeMap::new(),
+            channel: None,
+            promoted_from: None,
+            published_at: Some("2026-12-14T18:00:00Z".into()),
+            notes: Some("- Latest note".into()),
+            recent_notes: Vec::new(),
+        },
+        1_765_735_200_000,
+    );
+    daemon
+        .set_setting(
+            pm_daemon::daemon::SETTING_UPDATES_CHECK_ENABLED,
+            Some("false"),
+        )
+        .unwrap();
+    let app = pm_daemon::http::router(daemon.clone());
+    let version = body_json(
+        app.oneshot(Request::get("/api/version").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    assert_eq!(version["updateCheckEnabled"], false);
+    assert!(version["latestVersion"].is_null());
+    assert!(version["updateAvailable"].is_null());
+    assert_eq!(version["updateNotes"], serde_json::json!([]));
+    assert!(daemon.latest_release.get().is_none());
+}
+
+#[tokio::test]
+async fn version_check_requires_authentication() {
+    let (daemon, _tmp) = test_daemon();
+    let app = pm_daemon::http::router(daemon);
+    let response = app
+        .oneshot(
+            Request::post("/api/version/check")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn version_reports_curated_update_notes_for_newer_releases() {
+    let (daemon, _tmp) = test_daemon();
+    daemon.latest_release.set(
+        pm_daemon::update::Release {
+            version: "99.0.2".into(),
+            protocol_version: 27,
+            artifacts: std::collections::BTreeMap::new(),
+            channel: None,
+            promoted_from: None,
+            published_at: Some("2026-12-14T18:00:00Z".into()),
+            notes: Some("- Latest note".into()),
+            recent_notes: vec![
+                pm_daemon::update::ReleaseNote {
+                    version: "99.0.1".into(),
+                    published_at: Some("2026-12-12T18:00:00Z".into()),
+                    notes: "- Previous note".into(),
+                },
+                pm_daemon::update::ReleaseNote {
+                    version: "99.0.2".into(),
+                    published_at: Some("2026-12-14T18:00:00Z".into()),
+                    notes: "- Latest note".into(),
+                },
+                pm_daemon::update::ReleaseNote {
+                    version: "0.0.1".into(),
+                    published_at: None,
+                    notes: "- Too old".into(),
+                },
+            ],
+        },
+        1_765_735_200_000,
+    );
+    let app = pm_daemon::http::router(daemon.clone());
+    let version = body_json(
+        app.oneshot(Request::get("/api/version").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+
+    assert_eq!(version["latestVersion"], "99.0.2");
+    assert_eq!(version["latestPublishedAt"], "2026-12-14T18:00:00Z");
+    assert_eq!(version["updateAvailable"], "99.0.2");
+    assert_eq!(
+        version["updateNotes"],
+        serde_json::json!([
+            {
+                "version": "99.0.2",
+                "publishedAt": "2026-12-14T18:00:00Z",
+                "notes": "- Latest note"
+            },
+            {
+                "version": "99.0.1",
+                "publishedAt": "2026-12-12T18:00:00Z",
+                "notes": "- Previous note"
+            }
+        ])
+    );
 }
 
 #[tokio::test]
@@ -6889,4 +7004,120 @@ async fn a_page_with_an_older_terminal_engine_is_told_to_reload() {
             .unwrap(),
         "page"
     );
+}
+
+#[tokio::test]
+async fn next_route_redirects_to_trailing_slash_preserving_query() {
+    let (daemon, _tmp) = test_daemon();
+    let app = pm_daemon::http::router(daemon);
+
+    let bare = app
+        .clone()
+        .oneshot(Request::get("/next").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(bare.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(bare.headers().get(header::LOCATION).unwrap(), "next/");
+
+    let with_query = app
+        .oneshot(
+            Request::get("/next?session=42")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(with_query.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(
+        with_query.headers().get(header::LOCATION).unwrap(),
+        "next/?session=42"
+    );
+}
+
+#[tokio::test]
+async fn static_assets_set_cache_control_and_support_etag_revalidation() {
+    let (daemon, _tmp) = test_daemon();
+    let app = pm_daemon::http::router(daemon);
+
+    let first = app
+        .clone()
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    if first.status() == StatusCode::NOT_FOUND {
+        return;
+    }
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(
+        first.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-cache"
+    );
+    let etag = first
+        .headers()
+        .get(header::ETAG)
+        .expect("index.html sets ETag")
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let revalidated = app
+        .clone()
+        .oneshot(
+            Request::get("/")
+                .header(header::IF_NONE_MATCH, &etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+
+    let next_index = app
+        .clone()
+        .oneshot(Request::get("/next/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    if next_index.status() == StatusCode::OK {
+        assert_eq!(
+            next_index.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-cache"
+        );
+        let body = axum::body::to_bytes(next_index.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let html = String::from_utf8_lossy(&body);
+        if let Some(start) = html.find("./assets/") {
+            let tail = &html[start + 2..];
+            if let Some(end) = tail.find('"') {
+                let asset_path = format!("/next/{}", &tail[..end]);
+                let asset = app
+                    .clone()
+                    .oneshot(Request::get(&asset_path).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(asset.status(), StatusCode::OK);
+                assert_eq!(
+                    asset.headers().get(header::CACHE_CONTROL).unwrap(),
+                    "public, max-age=31536000, immutable"
+                );
+                let asset_etag = asset
+                    .headers()
+                    .get(header::ETAG)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned();
+                let asset_304 = app
+                    .oneshot(
+                        Request::get(&asset_path)
+                            .header(header::IF_NONE_MATCH, &asset_etag)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(asset_304.status(), StatusCode::NOT_MODIFIED);
+            }
+        }
+    }
 }

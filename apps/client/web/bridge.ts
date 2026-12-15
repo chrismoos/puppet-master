@@ -1,4 +1,10 @@
-import { authenticatedRequest, controllerRequest, needsSetup, restoreAccount } from "./controller-session.js";
+import {
+  authenticatedRequest,
+  controllerBaseUrl,
+  controllerRequest,
+  needsSetup,
+  restoreAccount,
+} from "./controller-session.js";
 import { openShare } from "./share.js";
 import { shrinkIconImage } from "../../../web/src/views/BucketIconEditor";
 import { GhosttyTerminalCore } from "../../../web/src/ws/ghostty/core";
@@ -319,9 +325,10 @@ export const pmClient = {
     this.disconnectController();
     const origin = new URL(address.trim());
     if (!origin.pathname.endsWith("/")) origin.pathname += "/";
+    const expectedBase = controllerBaseUrl(location.href);
     if (
       !["http:", "https:"].includes(origin.protocol) ||
-      origin.pathname !== new URL(".", location.href).pathname ||
+      origin.pathname !== expectedBase.pathname ||
       origin.username ||
       origin.password ||
       origin.search ||

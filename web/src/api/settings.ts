@@ -64,6 +64,9 @@ export async function updateSetting(key: string, value: string | null): Promise<
     body: JSON.stringify({ value }),
   });
   if (!res.ok) return fail(res, "setting update");
+  if (key === "updates.check_enabled" && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("pm:version-refresh"));
+  }
 }
 
 /** Whether a setting renders as a checkbox rather than a text field. */
@@ -110,6 +113,7 @@ export const CATEGORY_ORDER = [
 
 export const CATEGORY_DESCRIPTIONS: Record<string, string> = {
   "Agent terminal": "How spawned agents see their terminal",
+  "Updates": "Automatic release checks for this controller",
   "Supervisors": "Session concurrency limits",
   "Voice": "What the microphone reasons with and speaks through",
   "Mobile app": "Token lifetimes and push delivery",
@@ -127,6 +131,10 @@ const KNOWN_SETTING_METAS: Record<string, Partial<SettingMeta>> = {
   "spawn.program_status": {
     title: "Program Status (OSC 7501) reports",
     category: "Agent terminal",
+  },
+  "updates.check_enabled": {
+    title: "Check for controller updates automatically",
+    category: "Updates",
   },
   "supervisor.max_children": {
     title: "Concurrent children per supervisor",
