@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  clientLockRefreshArgs,
   clientPointerKey,
   clientReleaseManifest,
   nextClientChannelVersion,
@@ -72,4 +73,14 @@ test("client manifest includes optional channel, publishedAt, notes, and recentN
   assert.equal(full.publishedAt, "2026-12-14T18:00:00Z");
   assert.equal(full.notes, "- Native updater");
   assert.equal(full.recentNotes.length, 1);
+});
+
+test("client lock refresh updates the workspace offline without dumping cargo metadata", () => {
+  assert.deepEqual(clientLockRefreshArgs("/repo/apps/client/Cargo.toml"), [
+    "update",
+    "--workspace",
+    "--offline",
+    "--manifest-path",
+    "/repo/apps/client/Cargo.toml",
+  ]);
 });

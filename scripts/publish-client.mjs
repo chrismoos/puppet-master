@@ -152,9 +152,10 @@ function run(command, commandArgs, options = {}) {
     encoding: "utf8",
     ...options,
   });
-  if (result.status !== 0) {
-    const detail = options.capture ? `\n${result.stderr ?? ""}` : "";
-    die(`${command} ${commandArgs.join(" ")} failed${detail}`);
+  if (result.error || result.status !== 0) {
+    const reason = result.error ? `\n${result.error.message}` : "";
+    const detail = options.capture && result.stderr ? `\n${result.stderr}` : "";
+    die(`${command} ${commandArgs.join(" ")} failed${reason}${detail}`);
   }
   return (result.stdout ?? "").trim();
 }
@@ -231,12 +232,16 @@ function currentClientVersion() {
   return version;
 }
 
+export function clientLockRefreshArgs(manifestPath = CLIENT_MANIFEST) {
+  return ["update", "--workspace", "--offline", "--manifest-path", manifestPath];
+}
+
 function writeClientVersion(version) {
   const manifest = readFileSync(CLIENT_MANIFEST, "utf8");
   const updated = manifest.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
   if (updated === manifest) die("could not update version in apps/client/Cargo.toml");
   writeFileSync(CLIENT_MANIFEST, updated);
-  run("cargo", ["metadata", "--manifest-path", CLIENT_MANIFEST, "--format-version", "1"], { capture: true });
+  run("cargo", clientLockRefreshArgs(CLIENT_MANIFEST), { capture: true });
 }
 
 function allClientTags() {
@@ -317,7 +322,7 @@ function buildAndUploadClient({ version, channelName, promotedFrom, publishedAt,
     die(`expected ${zipName} and ${dmgName} in ${STAGE}`);
   }
   const appBinary = join(
-    process.env.CARGO_TARGET_DIR || join(process.env.HOME ?? "", ".cache", "pm-client"),
+    resolve(ROOT, process.env.CARGO_TARGET_DIR || join(process.env.HOME ?? "", ".cache", "pm-client")),
     "Puppet Master.app",
     "Contents",
     "MacOS",
@@ -449,8 +454,8 @@ async function main() {
   let bumped = false;
   let committed = false;
   try {
-    writeClientVersion(version);
     bumped = true;
+    writeClientVersion(version);
     if (!dryRun) {
       run("git", ["commit", "-am", `Release desktop client ${version}.`]);
       committed = true;
