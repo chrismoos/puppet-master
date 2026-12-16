@@ -37,6 +37,25 @@ pub struct Pointer {
     last_motion: Vec<u8>,
 }
 
+impl Pointer {
+    fn clear_transient(&mut self) -> bool {
+        let had = !self.modifiers.is_empty()
+            || self.pending_link.is_some()
+            || self.drag.is_some()
+            || self.scrollbar_drag.is_some()
+            || self.held.is_some()
+            || self.hovering;
+        self.modifiers = keyboard::Modifiers::empty();
+        self.pending_link = None;
+        self.drag = None;
+        self.scrollbar_drag = None;
+        self.held = None;
+        self.hovering = false;
+        self.last_motion.clear();
+        had
+    }
+}
+
 struct LinkPress {
     href: String,
     origin: iced::Point,
@@ -553,6 +572,10 @@ impl shader::Program<Message> for Terminal {
                 ..Default::default()
             };
         }
+        if matches!(event, Event::Window(iced::window::Event::Unfocused)) {
+            let had_hint = self.slot.link_hint.lock().unwrap().take().is_some();
+            return (state.clear_transient() || had_hint).then(shader::Action::request_redraw);
+        }
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
             state.modifiers = *modifiers;
             if cursor.is_over(bounds) {
@@ -1030,5 +1053,31 @@ mod tests {
         assert_eq!(((x - 4.0) / 8.0).floor(), 80.0);
         assert_eq!(((y - 4.0) / 18.0).floor(), 20.0);
         assert!(x < geometry.width as f32 - 4.0);
+    }
+
+    #[test]
+    fn clearing_pointer_transient_state_resets_stuck_modifiers_and_link_press() {
+        let mut pointer = Pointer {
+            modifiers: keyboard::Modifiers::LOGO,
+            pending_link: Some(LinkPress {
+                href: "https://example.test".into(),
+                origin: iced::Point::new(10.0, 12.0),
+            }),
+            drag: Some((1, 2)),
+            scrollbar_drag: Some(3.0),
+            held: Some(MouseButton::Left),
+            hovering: true,
+            last_motion: vec![1, 2, 3],
+            ..Default::default()
+        };
+        assert!(pointer.clear_transient());
+        assert!(pointer.modifiers.is_empty());
+        assert!(pointer.pending_link.is_none());
+        assert!(pointer.drag.is_none());
+        assert!(pointer.scrollbar_drag.is_none());
+        assert!(pointer.held.is_none());
+        assert!(!pointer.hovering);
+        assert!(pointer.last_motion.is_empty());
+        assert!(!pointer.clear_transient());
     }
 }

@@ -710,6 +710,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             base,
             mouse_area(container(space::horizontal()).width(Fill).height(Fill))
                 .on_press(Message::Ui(Action::CloseOverlay))
+                .on_right_press(Message::Ui(Action::CloseOverlay))
         ]
         .into()
     } else if let Some(overlay) = overlay {

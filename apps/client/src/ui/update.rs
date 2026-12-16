@@ -97,7 +97,7 @@ impl App {
                     .map_err(|error| error.message)
                     .and_then(|value| super::share::token_url(&destination, &value))
                 {
-                    Ok(url) => open(&url),
+                    Ok(url) => self.open_external(&url),
                     Err(error) => self.status = format!("Could not open share: {error}"),
                 }
             }
@@ -1512,7 +1512,7 @@ impl App {
             Action::SessionReference(session, href) => {
                 self.activate_reference(Some(session), &href)
             }
-            Action::Open(url) => open(&url),
+            Action::Open(url) => self.open_external(&url),
             Action::OpenShareBeside(id, position) => {
                 self.ui.overlay = None;
                 self.open_share_pane(id, position);
@@ -1520,6 +1520,9 @@ impl App {
             Action::OpenShare(id) => {
                 if matches!(self.ui.overlay, Some(Overlay::ShareMenu(..))) {
                     self.ui.overlay = None;
+                }
+                if self.ui.route == Route::Sessions && self.ui.overlay.is_none() {
+                    self.ui.terminal_focus_pending = true;
                 }
                 if let Some(share) = self
                     .data
@@ -1603,7 +1606,7 @@ impl App {
                     .update_available()
                     .and_then(|rel| rel.dmg_url(&base))
                 {
-                    open(&url);
+                    self.open_external(&url);
                 }
             }
         }
@@ -1751,7 +1754,14 @@ impl App {
             Some((review, target)) => {
                 self.review_edit(super::reviews::Edit::OpenAt(review, target))
             }
-            None => open(href),
+            None => self.open_external(href),
+        }
+    }
+
+    fn open_external(&mut self, url: &str) {
+        open(url);
+        if self.ui.route == Route::Sessions && self.ui.overlay.is_none() {
+            self.ui.terminal_focus_pending = true;
         }
     }
 
@@ -1998,7 +2008,7 @@ fn open(url: &str) {
     if let Some(window) = web_sys::window() {
         let _ = window.open_with_url_and_target(url.as_str(), "_blank");
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     {
         let program = if cfg!(target_os = "macos") {
             "open"
@@ -2780,5 +2790,34 @@ mod tests {
         );
         let _ = app.ui_update(Action::DismissStatus);
         assert!(app.status.is_empty());
+    }
+
+    #[test]
+    fn opening_external_links_restores_terminal_focus_in_sessions_view() {
+        let mut app = app();
+        app.ui.control_focus = true;
+        app.ui.terminal_focus_pending = false;
+        let _ = app.ui_update(Action::Open("https://example.test/docs".into()));
+        assert!(app.ui.terminal_focus_pending);
+
+        app.ui.terminal_focus_pending = false;
+        let _ = app.ui_update(Action::OpenAlertLink(
+            1,
+            pm_protocol::domain::SessionAlertKind::Message,
+            "https://example.test/preview".into(),
+        ));
+        assert!(app.ui.terminal_focus_pending);
+
+        app.ui.terminal_focus_pending = false;
+        app.data.forwards.insert(5, share(5, 3));
+        app.ui.overlay = Some(Overlay::ShareMenu(5, iced::Point::ORIGIN));
+        let _ = app.ui_update(Action::OpenShare(5));
+        assert!(app.ui.overlay.is_none());
+        assert!(app.ui.terminal_focus_pending);
+
+        app.ui.terminal_focus_pending = false;
+        app.ui.overlay = Some(Overlay::Shares);
+        let _ = app.ui_update(Action::Open("https://example.test/modal".into()));
+        assert!(!app.ui.terminal_focus_pending);
     }
 }

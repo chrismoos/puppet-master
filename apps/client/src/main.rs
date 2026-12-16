@@ -8,7 +8,7 @@ mod gpu;
 mod history;
 mod http_error;
 mod keys;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod page_layering;
 #[cfg(target_arch = "wasm32")]
 mod page_pane;
@@ -588,6 +588,12 @@ mod workspace_tests {
         let _ = app.update_inner(Message::Viewport(iced::Size::new(900.0, 600.0)));
         assert!(app.ui.overlay.is_none());
 
+        app.ui.overlay = Some(ui::state::Overlay::ShareMenu(2, iced::Point::new(1.0, 1.0)));
+        app.ui.terminal_focus_pending = false;
+        let _ = app.update_inner(Message::WindowUnfocused);
+        assert!(app.ui.overlay.is_none());
+        assert!(app.ui.terminal_focus_pending);
+
         app.ui.overlay = Some(ui::state::Overlay::Shares);
         let _ = app.update_inner(Message::WindowUnfocused);
         assert!(matches!(app.ui.overlay, Some(ui::state::Overlay::Shares)));
@@ -1091,7 +1097,11 @@ impl App {
     fn dismiss_terminal_menu(&mut self) {
         if matches!(
             self.ui.overlay,
-            Some(ui::state::Overlay::TerminalMenu(..) | ui::state::Overlay::PaneMenu { .. })
+            Some(
+                ui::state::Overlay::TerminalMenu(..)
+                    | ui::state::Overlay::PaneMenu { .. }
+                    | ui::state::Overlay::ShareMenu(..)
+            )
         ) {
             self.ui.overlay = None;
             self.ui.terminal_focus_pending = true;
@@ -3639,6 +3649,11 @@ mod terminal_lifecycle_tests {
         assert!(app.page_clicks_go_to_the_app());
         let _ = app.ui_update(ui::state::Action::Sessions);
         assert!(!app.page_clicks_go_to_the_app());
+        app.ui.overlay = Some(ui::state::Overlay::ShareMenu(
+            5,
+            iced::Point::new(12.0, 24.0),
+        ));
+        assert!(app.page_clicks_go_to_the_app());
     }
 
     #[test]

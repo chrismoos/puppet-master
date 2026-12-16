@@ -46,7 +46,18 @@ struct Pages {
 /// under it.
 #[cfg(target_os = "macos")]
 pub fn block_input(blocked: bool) {
-    PAGES.with_borrow_mut(|pages| pages.input_blocked = blocked);
+    PAGES.with_borrow_mut(|pages| {
+        let changed = pages.input_blocked != blocked;
+        pages.input_blocked = blocked;
+        crate::page_layering::route_clicks(blocked, pages.covers.values().copied());
+        if changed && blocked {
+            for page in pages.views.values() {
+                if page.visible {
+                    let _ = page.view.focus_parent();
+                }
+            }
+        }
+    });
 }
 
 /// Puts a new page's web view under the app's drawing and lets the app take
@@ -56,7 +67,6 @@ fn under_app(view: &wry::WebView) {
     use wry::WebViewExtMacOS as _;
     let webview = view.webview();
     let page: &objc2_app_kit::NSView = &webview;
-    crate::page_layering::take_clicks_for_app(page);
     if let Some(window_view) = unsafe { page.superview() } {
         crate::page_layering::raise_app_layer(&window_view);
     }
