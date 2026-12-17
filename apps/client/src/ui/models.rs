@@ -239,7 +239,11 @@ fn field_text(app: &App, key: &str, default: &str) -> String {
     forms::value(app, key, default).trim().to_string()
 }
 
-fn custom_urls(app: &App, prefix: &str, profile: Option<&ModelProfile>) -> Vec<(ModelDialect, String)> {
+fn custom_urls(
+    app: &App,
+    prefix: &str,
+    profile: Option<&ModelProfile>,
+) -> Vec<(ModelDialect, String)> {
     ModelDialect::ALL
         .iter()
         .copied()
@@ -514,7 +518,8 @@ fn save_bar<'a>(
 ) -> Element<'a, Message> {
     let mut bar = row![].spacing(BODY_GAP).align_y(iced::Center);
     if draft.block == Some(SaveBlock::Key) {
-        bar = bar.push(txt(d, model_presets::BASE_URL_NEEDS_KEY, NOTE_SIZE).color(d.color("muted")));
+        bar =
+            bar.push(txt(d, model_presets::BASE_URL_NEEDS_KEY, NOTE_SIZE).color(d.color("muted")));
     }
     let enabled = !busy && draft.dirty && draft.block.is_none();
     bar = bar.push(space::horizontal());
@@ -536,19 +541,26 @@ fn key_box<'a>(app: &App, id: u64, key_set: bool) -> Element<'a, Message> {
     let control: Element<'_, Message> = if editing {
         let key = format!("{prefix}:key");
         let value = forms::value(app, &key, "").to_owned();
-        super::controls::input(if key_set { "Paste a new key" } else { "Paste API key" }, &value)
-            .secure(true)
-            .font(d.font())
-            .size(d.px("base-font-size"))
-            .padding(design::FIELD_PADDING)
-            .style(|theme, status| iced::widget::text_input::Style {
-                background: iced::Color::TRANSPARENT.into(),
-                border: Border::default(),
-                ..design::input(theme, status)
-            })
-            .on_input(move |value| Message::Ui(Action::Field(key.clone(), value)))
-            .width(Fill)
-            .into()
+        super::controls::input(
+            if key_set {
+                "Paste a new key"
+            } else {
+                "Paste API key"
+            },
+            &value,
+        )
+        .secure(true)
+        .font(d.font())
+        .size(d.px("base-font-size"))
+        .padding(design::FIELD_PADDING)
+        .style(|theme, status| iced::widget::text_input::Style {
+            background: iced::Color::TRANSPARENT.into(),
+            border: Border::default(),
+            ..design::input(theme, status)
+        })
+        .on_input(move |value| Message::Ui(Action::Field(key.clone(), value)))
+        .width(Fill)
+        .into()
     } else {
         container(
             txt(d, KEY_MASK, d.px("base-font-size"))
@@ -590,7 +602,11 @@ fn profile_row<'a>(app: &App, model: &ModelProfile) -> Element<'a, Message> {
     let stored = stored_of(model);
     let detected = model_presets::detect(&stored);
     let stored_model = model_presets::shared_model(&stored);
-    let key_state = if model.key_set { " · key set" } else { " · no key" };
+    let key_state = if model.key_set {
+        " · key set"
+    } else {
+        " · no key"
+    };
     let mut summary = column![row![
         txt(d, model.name.clone(), d.px("base-font-size")).color(d.color("bright")),
         txt(d, key_state, d.px("base-font-size")).color(d.color("muted")),
@@ -612,10 +628,7 @@ fn profile_row<'a>(app: &App, model: &ModelProfile) -> Element<'a, Message> {
         .width(Fill)
         .style(move |theme, status| {
             let d = Design::of(theme);
-            let hot = matches!(
-                status,
-                button::Status::Hovered | button::Status::Pressed
-            );
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
                 background: hot.then(|| d.color("hover-tint").into()),
                 text_color: d.color("text"),

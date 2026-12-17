@@ -76,9 +76,7 @@ impl Preset {
 
     pub fn hint(self) -> Option<&'static str> {
         match self {
-            Self::Vercel => {
-                Some("Messages is the Claude Code path. Responses is the Codex path.")
-            }
+            Self::Vercel => Some("Messages is the Claude Code path. Responses is the Codex path."),
             Self::Custom => Some(
                 "If an API URL is omitted, some harnesses may not work with this model profile.",
             ),
@@ -157,7 +155,13 @@ pub struct StoredEndpoint<'a> {
 pub fn detect(endpoints: &[StoredEndpoint<'_>]) -> Preset {
     let mut stored: Vec<String> = endpoints
         .iter()
-        .map(|endpoint| format!("{}\0{}", endpoint.dialect.as_str(), endpoint.base_url.trim()))
+        .map(|endpoint| {
+            format!(
+                "{}\0{}",
+                endpoint.dialect.as_str(),
+                endpoint.base_url.trim()
+            )
+        })
         .collect();
     stored.sort();
     for preset in Preset::ALL {
@@ -198,7 +202,11 @@ pub struct EndpointWrite {
 }
 
 /// The endpoints one save writes. A blank custom URL is omitted.
-pub fn writes(preset: Preset, model: &str, custom: &[(ModelDialect, String)]) -> Vec<EndpointWrite> {
+pub fn writes(
+    preset: Preset,
+    model: &str,
+    custom: &[(ModelDialect, String)],
+) -> Vec<EndpointWrite> {
     let name = model.trim().to_string();
     if preset == Preset::Custom {
         return ModelDialect::ALL
@@ -241,7 +249,12 @@ pub enum SaveBlock {
 
 pub const BASE_URL_NEEDS_KEY: &str = "A base URL needs a key.";
 
-pub fn save_block(name: &str, writes: &[EndpointWrite], key_set: bool, pasted_key: &str) -> Option<SaveBlock> {
+pub fn save_block(
+    name: &str,
+    writes: &[EndpointWrite],
+    key_set: bool,
+    pasted_key: &str,
+) -> Option<SaveBlock> {
     if name.trim().is_empty() {
         return Some(SaveBlock::Name);
     }
@@ -308,7 +321,11 @@ pub fn dirty(
 mod tests {
     use super::*;
 
-    fn endpoint<'a>(dialect: ModelDialect, base_url: &'a str, model: &'a str) -> StoredEndpoint<'a> {
+    fn endpoint<'a>(
+        dialect: ModelDialect,
+        base_url: &'a str,
+        model: &'a str,
+    ) -> StoredEndpoint<'a> {
         StoredEndpoint {
             dialect,
             base_url,
@@ -353,11 +370,7 @@ mod tests {
             Preset::Xai
         );
         assert_eq!(
-            detect(&[endpoint(
-                ModelDialect::GoogleGenai,
-                GOOGLE_GENAI,
-                "gemma"
-            )]),
+            detect(&[endpoint(ModelDialect::GoogleGenai, GOOGLE_GENAI, "gemma")]),
             Preset::Google
         );
         assert_eq!(
@@ -432,7 +445,10 @@ mod tests {
             ),
             Some(SaveBlock::Model)
         );
-        assert_eq!(save_block("team", &[write.clone()], false, " "), Some(SaveBlock::Key));
+        assert_eq!(
+            save_block("team", &[write.clone()], false, " "),
+            Some(SaveBlock::Key)
+        );
         assert_eq!(save_block("team", &[write], true, ""), None);
         assert_eq!(save_block("team", &[], false, ""), None);
         assert_eq!(BASE_URL_NEEDS_KEY, "A base URL needs a key.");

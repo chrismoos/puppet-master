@@ -883,8 +883,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         txt(d, "New session", 13.0)
             .font(d.weight(iced::font::Weight::Semibold))
             .color(d.color("bright")),
-        row![spawn_slot(d, "Role", role), spawn_slot(d, "Project", project_chip)].spacing(12),
-        row![spawn_slot(d, "Worker", host_chip), spawn_slot(d, "Agent", agent_chip)].spacing(12),
+        row![
+            spawn_slot(d, "Role", role),
+            spawn_slot(d, "Project", project_chip)
+        ]
+        .spacing(12),
+        row![
+            spawn_slot(d, "Worker", host_chip),
+            spawn_slot(d, "Agent", agent_chip)
+        ]
+        .spacing(12),
         profile_field(app),
     ]
     .spacing(10);
@@ -1271,10 +1279,7 @@ fn profile_rejection(app: &App) -> Option<String> {
     {
         return None;
     }
-    Some(format!(
-        "{} cannot use this profile",
-        agent_label(agent_id)
-    ))
+    Some(format!("{} cannot use this profile", agent_label(agent_id)))
 }
 
 fn directory_field(app: &App) -> iced::widget::Column<'_, Message> {

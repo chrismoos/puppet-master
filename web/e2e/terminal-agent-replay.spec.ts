@@ -11,6 +11,7 @@ const TERMINAL_OUTPUT_PAYLOAD_OFFSET = 10;
 const HISTORY_SCAN_SAMPLE_LIMIT = 16;
 const HISTORY_SCAN_ROW_CHARACTERS = 180;
 const MIN_TRANSCRIPT_BASE_Y = 700;
+const MAX_HISTORY_BATCHES = 30;
 const RESIZE_WIDTH_STEP_PX = 80;
 const TRANSCRIPT_RESTORED = { firstHistoryLinePresent: true, deepScrollback: true };
 
@@ -253,6 +254,64 @@ function transcriptState(report: BufferReport): typeof TRANSCRIPT_RESTORED {
   };
 }
 
+interface VisibleLayerState {
+  cols: number;
+  baseY: number;
+  hasMore: boolean;
+}
+
+async function visibleLayerState(page: Page): Promise<VisibleLayerState> {
+  return page.evaluate(() => {
+    interface StageShape {
+      layers: Map<string, {
+        el: HTMLElement;
+        history?: { hasMore: boolean } | null;
+        term: {
+          cols: number;
+          buffer: { active: { baseY: number } };
+        };
+      }>;
+    }
+    const stage = (window as unknown as { __pmStage?: StageShape }).__pmStage;
+    if (!stage) throw new Error("stage probe missing");
+    for (const layer of stage.layers.values()) {
+      if (layer.el.style.visibility !== "visible" || !layer.el.isConnected) continue;
+      return {
+        cols: layer.term.cols,
+        baseY: layer.term.buffer.active.baseY,
+        hasMore: layer.history?.hasMore ?? false,
+      };
+    }
+    throw new Error("no visible layer");
+  });
+}
+
+async function loadPagedHistory(page: Page): Promise<void> {
+  for (let batch = 0; batch < MAX_HISTORY_BATCHES; batch += 1) {
+    const before = await visibleLayerState(page);
+    if (!before.hasMore) return;
+    await page.evaluate(() => {
+      interface StageShape {
+        layers: Map<string, {
+          el: HTMLElement;
+          term: { scrollToLine(line: number): void };
+        }>;
+      }
+      const stage = (window as unknown as { __pmStage?: StageShape }).__pmStage;
+      for (const layer of stage?.layers.values() ?? []) {
+        if (layer.el.style.visibility === "visible" && layer.el.isConnected) {
+          layer.term.scrollToLine(0);
+          return;
+        }
+      }
+    });
+    await expect.poll(async () => {
+      const current = await visibleLayerState(page);
+      return !current.hasMore || current.baseY > before.baseY;
+    }).toBe(true);
+  }
+}
+
 async function streamContains(page: Page, text: string): Promise<boolean> {
   return page.evaluate((needle) => Object.values((window as unknown as ProbeWindow).__claudeProbe.sockets)
     .some((socket) => socket.textTail.includes(needle)), text);
@@ -300,18 +359,22 @@ test("claude-style self-rendered transcript survives an away-and-return without 
 
   // The contract under test: returning must show the transcript without a
   // resize. On the broken build the replay tail cannot reconstruct it.
-  let returned = await bufferReport(page);
+  let returned!: BufferReport;
   await expect.poll(async () => {
+    await loadPagedHistory(page);
     returned = await bufferReport(page);
     return transcriptState(returned);
   }, { message: "transcript top must survive away-and-return" }).toEqual(TRANSCRIPT_RESTORED);
 
   // Prove the data is recoverable: a browser resize sends SIGWINCH and the
   // agent full-renders, exactly the user's manual workaround.
+  const beforeResizeCols = (await visibleLayerState(page)).cols;
   const viewport = page.viewportSize()!;
   await page.setViewportSize({ width: viewport.width + RESIZE_WIDTH_STEP_PX, height: viewport.height });
-  let resized = await bufferReport(page);
+  await expect.poll(() => visibleLayerState(page).then((state) => state.cols)).not.toBe(beforeResizeCols);
+  let resized!: BufferReport;
   await expect.poll(async () => {
+    await loadPagedHistory(page);
     resized = await bufferReport(page);
     return transcriptState(resized);
   }, { message: "resize must restore the transcript" }).toEqual(TRANSCRIPT_RESTORED);
