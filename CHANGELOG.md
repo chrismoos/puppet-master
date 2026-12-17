@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.4 — 2026-12-16
 
 - [Daemon] Release manifests carry optional curated release notes, automatic update checks can be disabled (`updates.check_enabled`), and the browser WASM client is served at `/next/`.
 
